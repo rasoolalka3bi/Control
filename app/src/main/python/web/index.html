@@ -191,7 +191,7 @@ button.btn:disabled { opacity: .55; }
 .list-row.active-row { border-color: var(--success); background: rgba(19,115,51,.08); }
 .list-row .info b { display: block; font-size: 14px; }
 .list-row .info span { font-size: 11.5px; color: var(--text-dim); }
-.row-actions { display: flex; gap: 6px; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .row-actions button {
     padding: 7px 11px; border-radius: 8px; border: none; font-size: 12px; font-weight: 700; cursor: pointer;
 }
@@ -201,8 +201,8 @@ button.btn:disabled { opacity: .55; }
 
 .tabs { display: flex; background: var(--border); border-radius: 10px; padding: 3px; margin-bottom: 14px; }
 .tabs button {
-    flex: 1; padding: 9px; border: none; background: transparent; border-radius: 8px;
-    font-size: 13px; font-weight: 700; color: var(--text-dim); cursor: pointer;
+    flex: 1; padding: 9px 4px; border: none; background: transparent; border-radius: 8px;
+    font-size: 12.5px; font-weight: 700; color: var(--text-dim); cursor: pointer;
 }
 .tabs button.active { background: var(--card); color: var(--primary); }
 
@@ -282,6 +282,24 @@ button.btn:disabled { opacity: .55; }
     font-family: inherit;
 }
 .scope-error { color: var(--danger); font-size: 12.5px; min-height: 18px; margin-top: 6px; }
+/* ===== حذف موظفين: قائمة بعلامات ===== */
+.del-row {
+    display: flex; align-items: center; gap: 10px; padding: 10px 8px; margin: 0;
+    border-bottom: 1px solid var(--border); cursor: pointer; font-size: 13px; color: var(--text); font-weight: 500;
+}
+.del-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--danger); }
+.del-row .del-main { flex: 1; min-width: 0; }
+.del-row .del-main b { display: block; font-size: 13.5px; direction: ltr; text-align: right; }
+.del-row .del-main span { font-size: 11.5px; color: var(--text-dim); }
+.del-row.checked { background: rgba(197,34,31,.08); }
+.del-counter { font-size: 12.5px; font-weight: 700; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; }
+.del-counter button { background: none; border: none; color: var(--primary); font-weight: 700; font-size: 12.5px; cursor: pointer; padding: 4px; }
+.del-names {
+    max-height: 150px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; font-size: 12.5px; line-height: 1.9;
+}
+.net-note { font-size: 12px; color: var(--text-dim); line-height: 1.7; margin-top: 10px; }
+.net-warn { font-size: 12.5px; color: var(--warning); line-height: 1.7; margin-top: 8px; }
 .missing-list {
     display: block; max-height: 110px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
     border-radius: 10px; padding: 8px 10px; margin-top: 6px; direction: ltr; text-align: left;
@@ -526,8 +544,9 @@ button.btn:disabled { opacity: .55; }
         <div class="screen-body">
             <div class="tabs">
                 <button id="emp-tab-list" class="active" onclick="switchEmpTab('list')">القائمة</button>
-                <button id="emp-tab-add" onclick="switchEmpTab('add')">إضافة موظف</button>
+                <button id="emp-tab-add" onclick="switchEmpTab('add')">إضافة</button>
                 <button id="emp-tab-tools" onclick="switchEmpTab('tools')">نقل ومطابقة</button>
+                <button id="emp-tab-delete" onclick="switchEmpTab('delete')">حذف</button>
             </div>
 
             <div id="emp-panel-list">
@@ -609,6 +628,40 @@ button.btn:disabled { opacity: .55; }
                         فيه موجود أو غير موجود لكل رقم.</p>
                     <button class="btn" id="emp-match-btn" onclick="runExcelMatch()">مطابقة وتنزيل النتيجة</button>
                     <div class="job-status" id="emp-match-result"></div>
+                </div>
+            </div>
+
+            <div id="emp-panel-delete" style="display:none">
+                <div class="card">
+                    <h3><svg><use href="#i-trash"/></svg> حذف موظفين من الجهاز</h3>
+                    <label>الجهاز</label>
+                    <select id="emp-delete-device" onchange="resetDeleteList()"></select>
+                    <button class="btn" id="emp-delete-load-btn" onclick="loadDeleteList()">عرض الموظفين</button>
+                    <p class="card-note">يُحذف الموظف مع بصماته من الجهاز. الحذف لا رجعة فيه،
+                        وسجلات الحضور القديمة لا تُمسّ. الوجوه لا تدخل في النسخة الاحتياطية.</p>
+                </div>
+
+                <div class="card" id="emp-delete-box" style="display:none">
+                    <div class="search-box">
+                        <svg><use href="#i-search"/></svg>
+                        <input type="text" id="emp-delete-search" placeholder="بحث بالاسم أو رقم الموظف..." oninput="renderDeleteList()">
+                    </div>
+                    <div class="del-counter">
+                        <span id="emp-delete-counter">المحدد: 0</span>
+                        <button onclick="clearDeleteSelection()">إلغاء التحديد</button>
+                    </div>
+                    <div class="result-box" id="emp-delete-results" style="max-height:360px"></div>
+                    <div class="switch-row" style="margin-top:12px;">
+                        <span>نسخة احتياطية قبل الحذف</span>
+                        <label class="switch"><input type="checkbox" id="emp-delete-backup" checked><span class="slider"></span></label>
+                    </div>
+                    <p class="card-note">يُحفظ ملف بالموظفين المحددين وبصماتهم قبل الحذف، فتستطيع استرجاعهم بالاستيراد.
+                        إن أطفأته فلن يمكن استرجاع من يُحذف.</p>
+                    <button class="btn danger" id="emp-delete-btn" onclick="startEmployeesDelete()">حذف المحددين</button>
+                    <div id="emp-delete-progress" style="display:none">
+                        <div class="progress-track"><div class="progress-fill" id="emp-delete-bar"></div></div>
+                        <div class="job-status" id="emp-delete-text"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -816,7 +869,8 @@ function onScreenOpen(name) {
     if (name === 'sync') { fillDeviceSelect('custom-sync-device'); fillDeviceSelect('sync-single-device'); loadSchedules(); }
     if (name === 'export') { fillDeviceSelect('view-device'); fillDeviceSelect('export-device'); }
     if (name === 'employees') {
-        ['emp-list-device', 'emp-add-device', 'emp-export-device', 'emp-import-device', 'emp-match-device'].forEach(id => fillDeviceSelect(id));
+        ['emp-list-device', 'emp-add-device', 'emp-export-device', 'emp-import-device', 'emp-match-device', 'emp-delete-device'].forEach(id => fillDeviceSelect(id));
+        resetDeleteList();
         loadEmployees();
     }
     if (name === 'devices') { renderDevicesList(); }
@@ -1325,7 +1379,7 @@ function hideExportRetryStatus() {
 // الموظفين
 // ==========================================================================
 function switchEmpTab(tab) {
-    ['list', 'add', 'tools'].forEach(t => {
+    ['list', 'add', 'tools', 'delete'].forEach(t => {
         document.getElementById('emp-tab-' + t).classList.toggle('active', tab === t);
         document.getElementById('emp-panel-' + t).style.display = tab === t ? 'block' : 'none';
     });
@@ -1499,6 +1553,235 @@ function showScopeDialog(title, confirmLabel) {
 function missingNumbersHtml(missing) {
     // span وليس div: الرسالة تُعرض داخل <p>، والـ div داخل p يكسر تنسيق باقي النص
     return `<span class="missing-list">${missing.map(escapeHtml).join('<br>')}</span>`;
+}
+
+// ---------- حذف موظفين (قائمة بعلامات) ----------
+// لا يوجد زر "تحديد الكل" عمدًا: الحذف لا رجعة فيه ولا نريد أن يمسح جهازًا كاملًا ضغطة واحدة.
+let deleteEmployees = [];                 // آخر قائمة قُرئت من الجهاز
+const deleteSelected = new Map();         // الرقم الداخلي -> {uid, user_id, name}
+let deleteListDeviceId = null;
+let deleteFingersKnown = true;
+let empDeletePollTimer = null;
+const DELETE_ROWS_LIMIT = 400;            // حدّ العرض حتى لا تثقل القائمة الهاتف؛ البحث يضيّقها
+
+const _ARABIC_INDIC = {'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9',
+                       '۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9'};
+function toAsciiDigits(text) {
+    return String(text ?? '').replace(/[٠-٩۰-۹]/g, c => _ARABIC_INDIC[c]);
+}
+
+function resetDeleteList() {
+    deleteEmployees = [];
+    deleteSelected.clear();
+    deleteListDeviceId = null;
+    const box = document.getElementById('emp-delete-box');
+    if (box) box.style.display = 'none';
+}
+
+async function loadDeleteList() {
+    const deviceId = document.getElementById('emp-delete-device').value;
+    if (!deviceId) { showToast('اختر الجهاز أولاً', 'error'); return; }
+    if (!(await warnIfOffline(deviceId))) return;
+
+    const btn = document.getElementById('emp-delete-load-btn');
+    setBtnBusy(btn, true, 'جارِ قراءة الموظفين من الجهاز...');
+    let res;
+    try {
+        res = await apiGet('/api/employees/delete/list?' + new URLSearchParams({device_id: deviceId}));
+    } catch (e) {
+        res = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+    }
+    setBtnBusy(btn, false);
+    if (!res.success) { showToast(res.message || 'تعذّرت قراءة الموظفين', 'error'); return; }
+
+    deleteEmployees = res.employees;
+    deleteFingersKnown = res.fingers_known !== false;
+    deleteSelected.clear();
+    deleteListDeviceId = deviceId;
+    document.getElementById('emp-delete-search').value = '';
+    document.getElementById('emp-delete-box').style.display = 'block';
+    renderDeleteList();
+}
+
+function renderDeleteList() {
+    const box = document.getElementById('emp-delete-results');
+    const q = document.getElementById('emp-delete-search').value.trim().toLowerCase();
+    const rows = deleteEmployees.filter(e =>
+        !q || e.user_id.toLowerCase().includes(q) || (e.name || '').toLowerCase().includes(q));
+
+    if (!deleteEmployees.length) {
+        box.innerHTML = '<p class="empty-hint">لا يوجد موظفون على الجهاز</p>';
+    } else if (!rows.length) {
+        box.innerHTML = '<p class="empty-hint">لا توجد نتائج مطابقة</p>';
+    } else {
+        const shown = rows.slice(0, DELETE_ROWS_LIMIT);
+        box.innerHTML = shown.map(e => {
+            const on = deleteSelected.has(e.uid);
+            const fingers = !deleteFingersKnown ? '' : (e.fingers ? ` · ${e.fingers} بصمة` : ' · بلا بصمات');
+            return `<label class="del-row ${on ? 'checked' : ''}">
+                <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleDeleteSelection(${e.uid}, this)">
+                <span class="del-main"><b>${escapeHtml(e.user_id || '—')}</b>
+                <span>${e.name ? escapeHtml(e.name) : 'بدون اسم'}${fingers}</span></span>
+            </label>`;
+        }).join('') + (rows.length > shown.length
+            ? `<p class="empty-hint">يظهر ${shown.length} من ${rows.length} — اكتب في البحث لتضييق القائمة</p>` : '');
+    }
+    updateDeleteCounter();
+}
+
+function toggleDeleteSelection(uid, checkbox) {
+    const emp = deleteEmployees.find(e => e.uid === uid);
+    if (!emp) return;
+    if (checkbox.checked) deleteSelected.set(uid, {uid, user_id: emp.user_id, name: emp.name});
+    else deleteSelected.delete(uid);
+    checkbox.closest('.del-row').classList.toggle('checked', checkbox.checked);
+    updateDeleteCounter();
+}
+
+function clearDeleteSelection() {
+    deleteSelected.clear();
+    renderDeleteList();
+}
+
+function updateDeleteCounter() {
+    document.getElementById('emp-delete-counter').textContent =
+        `المحدد: ${deleteSelected.size} من ${deleteEmployees.length}`;
+}
+
+/** نافذة تأكيد الحذف: تعرض الأسماء وتشترط كتابة العدد بيد المستخدم. */
+function showDeleteConfirm(items, backupOn) {
+    return new Promise(resolve => {
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay';
+        const names = items.slice(0, 200).map(i => employeeLabel(i.user_id, i.name)).join('<br>')
+            + (items.length > 200 ? `<br>… و${items.length - 200} آخرين` : '');
+        overlay.innerHTML = `
+            <div class="modal-sheet warn">
+                <h3>⚠️ حذف ${items.length} موظف نهائيًا</h3>
+                <div class="del-names">${names}</div>
+                <p style="margin-bottom:8px">سيُحذف هؤلاء الموظفون مع بصماتهم من الجهاز. الوجوه المسجّلة (إن وُجدت) تُحذف ولا تدخل في النسخة الاحتياطية.
+                ${backupOn ? 'ستُحفظ نسخة احتياطية بالأسماء والبصمات قبل الحذف.'
+                           : '<b style="color:var(--danger)">النسخة الاحتياطية مطفأة — لن يمكن استرجاعهم.</b>'}</p>
+                <label>اكتب عدد الموظفين (${items.length}) للتأكيد</label>
+                <input type="text" inputmode="numeric" id="del-confirm-input" autocomplete="off">
+                <button class="btn danger" id="del-confirm-ok" disabled>حذف نهائي</button>
+                <button class="btn outline" id="del-confirm-cancel">إلغاء</button>
+            </div>`;
+        document.body.appendChild(overlay);
+
+        const input = overlay.querySelector('#del-confirm-input');
+        const ok = overlay.querySelector('#del-confirm-ok');
+        input.oninput = () => { ok.disabled = toAsciiDigits(input.value).trim() !== String(items.length); };
+        const close = (value) => { overlay.remove(); resolve(value); };
+        ok.onclick = () => { if (!ok.disabled) close(true); };
+        overlay.querySelector('#del-confirm-cancel').onclick = () => close(false);
+        overlay.onclick = (e) => { if (e.target === overlay) close(false); };
+    });
+}
+
+async function startEmployeesDelete() {
+    const deviceId = document.getElementById('emp-delete-device').value;
+    if (!deviceId || deviceId !== deleteListDeviceId) { showToast('اعرض موظفي الجهاز أولاً', 'error'); return; }
+    const items = [...deleteSelected.values()];
+    if (!items.length) { showToast('ضع علامة على موظف واحد على الأقل', 'error'); return; }
+    if (!(await warnIfOffline(deviceId))) return;
+
+    const backupOn = document.getElementById('emp-delete-backup').checked;
+    if (!(await showDeleteConfirm(items, backupOn))) return;
+
+    const btn = document.getElementById('emp-delete-btn');
+
+    // 1) النسخة الاحتياطية أولًا (قراءة فقط). فشلها يلغي الحذف كله.
+    if (backupOn) {
+        setBtnBusy(btn, true, 'جارِ حفظ النسخة الاحتياطية...');
+        let backup;
+        try {
+            backup = await apiPost('/api/employees/export/prepare',
+                {device_id: deviceId, numbers: items.map(i => i.user_id)});
+        } catch (e) {
+            backup = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+        }
+        setBtnBusy(btn, false);
+        if (!backup.success) {
+            await showConfirm('لم يُحذف شيء',
+                'تعذّر حفظ النسخة الاحتياطية فأُلغي الحذف. ' + escapeHtml(backup.message || ''), {danger: true});
+            return;
+        }
+        if (backup.employees_count < items.length) {
+            const goOn = await showConfirm('النسخة الاحتياطية ناقصة',
+                `النسخة تشمل ${backup.employees_count} من ${items.length} موظف فقط. هل تتابع الحذف رغم ذلك؟`, {danger: true});
+            if (!goOn) return;
+        }
+        downloadPreparedFile(backup.token, backup.filename);
+        await new Promise(r => setTimeout(r, 1200));   // نمهل التنزيل ليبدأ قبل الحذف
+    }
+
+    // 2) الحذف
+    setBtnBusy(btn, true, 'جارِ الحذف...');
+    let start;
+    try {
+        start = await apiPost('/api/employees/delete/start', {
+            device_id: deviceId, confirm_count: items.length,
+            items: items.map(i => ({uid: i.uid, user_id: i.user_id})),
+        });
+    } catch (e) {
+        start = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+    }
+    if (!start.success) {
+        setBtnBusy(btn, false);
+        showToast(start.message || 'تعذّر بدء الحذف', 'error');
+        return;
+    }
+    document.getElementById('emp-delete-progress').style.display = 'block';
+    document.getElementById('emp-delete-bar').style.width = '0%';
+    document.getElementById('emp-delete-text').textContent = 'جارِ الحذف...';
+    clearTimeout(empDeletePollTimer);
+    pollEmployeesDelete(start.job_id);
+}
+
+async function pollEmployeesDelete(jobId) {
+    let s;
+    try {
+        s = await apiGet('/api/employees/delete/status/' + encodeURIComponent(jobId));
+    } catch (e) {
+        empDeletePollTimer = setTimeout(() => pollEmployeesDelete(jobId), 1500);
+        return;
+    }
+    const btn = document.getElementById('emp-delete-btn');
+    const text = document.getElementById('emp-delete-text');
+    const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+    document.getElementById('emp-delete-bar').style.width = pct + '%';
+
+    if (s.status === 'running') {
+        text.textContent = `جارِ الحذف... ${s.done} من ${s.total}`;
+        empDeletePollTimer = setTimeout(() => pollEmployeesDelete(jobId), 1000);
+        return;
+    }
+    setBtnBusy(btn, false);
+    document.getElementById('emp-delete-progress').style.display = 'none';
+
+    if (s.status === 'error') {
+        await showConfirm('تعذّر الحذف', escapeHtml(s.message || 'حدث خطأ'), {danger: true});
+        return;
+    }
+
+    const lines = [];
+    lines.push(s.verified
+        ? `حُذف فعليًا ${s.deleted.length} من ${s.total} (تأكّد التطبيق بإعادة قراءة الجهاز).`
+        : `⚠️ ${escapeHtml(s.message || 'تعذّر التأكد من النتيجة')}`);
+    if (s.fingers_checked) {
+        lines.push(`البصمات المحذوفة: ${s.fingers_removed}.`);
+        if (s.fingers_left) lines.push(`⚠️ بقيت ${s.fingers_left} بصمة غير مرتبطة بموظف على الجهاز ولم يقبل الجهاز حذفها.`);
+    } else {
+        lines.push('لم يتمكن التطبيق من فحص البصمات بعد الحذف.');
+    }
+    const reasonList = (arr) => arr.map(x => `${escapeHtml(x.user_id)}: ${escapeHtml(x.reason)}`).join('<br>');
+    if (s.skipped.length) lines.push(`<br>تُخطّي ${s.skipped.length}:<br>${reasonList(s.skipped)}`);
+    if (s.failed.length) lines.push(`<br>فشل ${s.failed.length}:<br>${reasonList(s.failed)}`);
+
+    const problem = !s.verified || s.skipped.length || s.failed.length || s.fingers_left;
+    await showConfirm(problem ? 'انتهى الحذف مع ملاحظات' : 'تم الحذف', lines.join('<br>'), {danger: !!problem});
+    loadDeleteList();    // تحديث القائمة من الجهاز
 }
 
 // ---------- تصدير الموظفين مع بصماتهم ----------
@@ -1759,6 +2042,7 @@ function renderDevicesList() {
             </div>
             <div class="row-actions">
                 <button style="background:var(--border);color:var(--text)" onclick="showDeviceHardware('${d.id}')">معلومات</button>
+                <button style="background:var(--border);color:var(--text)" onclick="showDeviceNetwork('${d.id}')">الشبكة</button>
                 ${!d.active ? `<button style="background:var(--success);color:#fff" onclick="activateDevice('${d.id}')">تفعيل</button>` : ''}
                 <button style="background:var(--danger);color:#fff" onclick="confirmDeleteDevice('${d.id}')">حذف</button>
             </div>
@@ -1786,6 +2070,95 @@ async function showDeviceHardware(deviceId) {
         '',
         'نقل البصمات بين جهازين يتطلب تطابق نسخة خوارزمية البصمة.',
     ].join('<br>'));
+}
+
+/** تعديل إعدادات شبكة الجهاز (العنوان وقناع الشبكة والبوابة).
+ * قد ينقطع الاتصال بالجهاز أثناء التغيير، لذلك: فحص قبل التطبيق، تأكيد يعرض
+ * القديم والجديد، ثم تحقق فعلي من الجهاز بعد التغيير. */
+async function showDeviceNetwork(deviceId) {
+    const d = devicesCache.find(x => x.id === deviceId);
+    if (d && d.status === 'offline') { showToast('الجهاز غير متصل حاليًا', 'error'); return; }
+
+    showToast('جارِ قراءة إعدادات الشبكة...', '');
+    let info;
+    try {
+        info = await apiGet('/api/devices/' + encodeURIComponent(deviceId) + '/network');
+    } catch (e) {
+        info = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+    }
+    if (!info.success) { showToast(info.message || 'تعذّرت قراءة إعدادات الشبكة', 'error'); return; }
+
+    const name = d ? d.name : 'الجهاز';
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal-sheet">
+            <h3>شبكة (${escapeHtml(name)})</h3>
+            <label>عنوان الجهاز</label>
+            <input type="text" id="net-ip" dir="ltr" inputmode="decimal" autocomplete="off" value="${escapeHtml(info.ip)}">
+            <label>قناع الشبكة</label>
+            <input type="text" id="net-mask" dir="ltr" inputmode="decimal" autocomplete="off" value="${escapeHtml(info.mask)}">
+            <label>البوابة</label>
+            <input type="text" id="net-gateway" dir="ltr" inputmode="decimal" autocomplete="off" value="${escapeHtml(info.gateway)}">
+            <p class="net-note">${info.mac ? 'عنوان الجهاز الفيزيائي: ' + escapeHtml(info.mac) + '<br>' : ''}
+                غيّر ما تحتاجه فقط. بعد تغيير العنوان يتحقق التطبيق من وصول الجهاز بالعنوان الجديد،
+                ولا يحدّث العنوان المحفوظ عنده إلا إذا ردّ الجهاز فعلًا.</p>
+            ${info.ip_mismatch ? `<p class="net-warn">⚠️ عنوان الجهاز الحقيقي (${escapeHtml(info.ip)}) يختلف عن العنوان الذي يصل به التطبيق (${escapeHtml(info.saved_ip)})،
+                أي أن بينهما توجيه أو تحويل منافذ. لن يُغيَّر العنوان المحفوظ تلقائيًا.</p>` : ''}
+            ${!info.ip_from_device ? '<p class="net-warn">⚠️ لم يُرجع الجهاز عنوانه، فالمعروض هو العنوان المحفوظ في التطبيق.</p>' : ''}
+            <div class="scope-error" id="net-error"></div>
+            <button class="btn" id="net-save">حفظ على الجهاز</button>
+            <button class="btn outline" id="net-cancel">إلغاء</button>
+        </div>`;
+    document.body.appendChild(overlay);
+
+    const val = id => toAsciiDigits(overlay.querySelector(id).value).trim();
+    const errBox = overlay.querySelector('#net-error');
+    const saveBtn = overlay.querySelector('#net-save');
+    overlay.querySelector('#net-cancel').onclick = () => overlay.remove();
+
+    saveBtn.onclick = async () => {
+        errBox.textContent = '';
+        const next = {ip: val('#net-ip'), mask: val('#net-mask'), gateway: val('#net-gateway')};
+        const same = next.ip === info.ip && next.mask === info.mask && next.gateway === (info.gateway || '');
+        if (same) { errBox.textContent = 'لم تغيّر أي قيمة'; return; }
+
+        setBtnBusy(saveBtn, true, 'جارِ الفحص...');
+        let check;
+        try {
+            check = await apiPost('/api/devices/' + encodeURIComponent(deviceId) + '/network/check',
+                {...next, current_ip: info.ip});
+        } catch (e) {
+            check = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+        }
+        setBtnBusy(saveBtn, false);
+        if (!check.success) { errBox.textContent = check.message || 'القيم غير صالحة'; return; }
+
+        const row = (label, oldV, newV) => oldV === newV ? '' :
+            `${label}: ${escapeHtml(oldV || '—')} ← <b>${escapeHtml(newV || '—')}</b><br>`;
+        const warnHtml = (check.warnings || []).map(w => `<br>⚠️ ${escapeHtml(w)}`).join('');
+        const ok = await showConfirm('تأكيد تعديل الشبكة',
+            row('عنوان الجهاز', info.ip, next.ip) + row('قناع الشبكة', info.mask, next.mask) +
+            row('البوابة', info.gateway || '', next.gateway) + warnHtml +
+            '<br>قد ينقطع الاتصال بالجهاز لحظات أثناء التغيير. هل تتابع؟', {danger: true});
+        if (!ok) return;
+
+        setBtnBusy(saveBtn, true, 'جارِ التعديل والتحقق... قد يستغرق نصف دقيقة');
+        let res;
+        try {
+            res = await apiPost('/api/devices/' + encodeURIComponent(deviceId) + '/network',
+                {...next, confirm: true});
+        } catch (e) {
+            res = {success: false, message: 'تعذّر الاتصال بخادم التطبيق'};
+        }
+        setBtnBusy(saveBtn, false);
+        overlay.remove();
+
+        await loadDevices();
+        renderDevicesList();
+        const title = res.success ? 'تم تعديل الشبكة' : (res.state === 'pending' ? 'قُبل التعديل ولم يُطبَّق بعد' : 'لم يكتمل التعديل');
+        await showConfirm(title, escapeHtml(res.message || 'حدث خطأ'), {danger: !res.success});
+    };
 }
 
 async function activateDevice(id) {
