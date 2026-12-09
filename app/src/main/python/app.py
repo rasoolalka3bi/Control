@@ -15,6 +15,7 @@ import json
 import re
 import ipaddress
 import socket
+import sqlite3
 import uuid
 import threading
 import time
@@ -1901,6 +1902,7 @@ ATTENDANCE_RECORD_SIZES = (8, 16, 40)   # الأحجام المعروفة لسج
 ATTENDANCE_MIN_YEAR = 2001       # وقت صفري يُفكّ إلى 2000-01-01: خانة فارغة لا بصمة
 ATTENDANCE_MAX_FUTURE_DAYS = 2   # سماح لانحراف ساعة الجهاز قليلًا عن اليوم
 ATTENDANCE_BAD_RATIO = 0.10      # فوق هذه النسبة من التالف نعتبر القراءة مشكوكًا فيها
+ATTENDANCE_BAD_MIN = 5           # ...بشرط ألا يقل التالف عن هذا العدد (جهاز صغير فيه خانة فارغة لا يُشكَّك فيه)
 
 
 def _decode_zk_time(raw):
@@ -2030,9 +2032,10 @@ def _read_attendance_raw(device, stats):
             info["bad"] = len(info["records"]) - len(good)
             total = len(info["records"])
             info["bad_ratio"] = (info["bad"] / total) if total else 0.0
-            if best is None or (info["short"], info["bad_ratio"]) < (best["short"], best["bad_ratio"]):
+            info["doubtful"] = info["bad_ratio"] > ATTENDANCE_BAD_RATIO and info["bad"] >= ATTENDANCE_BAD_MIN
+            if best is None or (info["short"], info["doubtful"], info["bad_ratio"]) < (best["short"], best["doubtful"], best["bad_ratio"]):
                 best = info
-            if info["bad_ratio"] <= ATTENDANCE_BAD_RATIO and not info["short"]:
+            if not info["doubtful"] and not info["short"]:
                 break
         elif info is not None:
             last_error = RuntimeError(info["problem"])
@@ -2043,7 +2046,7 @@ def _read_attendance_raw(device, stats):
     stats.update({
         "skipped": best["bad"], "declared": best["declared"], "bytes": best["bytes"],
         "record_size": best["size"], "protocol": best["protocol"], "attempts": attempts,
-        "parsed": len(best["records"]), "reliable": best["bad_ratio"] <= ATTENDANCE_BAD_RATIO,
+        "parsed": len(best["records"]), "reliable": not best["doubtful"],
         "short": best["short"],
     })
     return best["good"]
@@ -2166,14 +2169,19 @@ def api_attendance_export():
     return Response(content, mimetype=mimetype, headers={"Content-Disposition": build_content_disposition(filename)})
 
 
-def _build_export_file(device, attendance, start_str, end_str, fmt):
-    """يبني محتوى الملف (بدون أي اتصال بالجهاز - البيانات جاهزة بالفعل)."""
+def _build_export_file(device, attendance, start_str, end_str, fmt, with_names=False):
+    """يبني محتوى الملف (بدون أي اتصال بالجهاز - البيانات جاهزة بالفعل).
+    with_names: عمود اسم الموظف (للأرشيف) في ملفي الجدول؛ ملف dat يبقى كما هو."""
     period_label = f"{start_str}_إلى_{end_str}" if start_str and end_str else "كل_السجلات"
     safe_device_name = device["name"].replace(" ", "_")
     base_filename = f"{safe_device_name}_{period_label}"
 
     header = ["ID الموظف", "UID", "الوقت", "الحالة"]
     rows = [[a.user_id, a.uid, a.timestamp.strftime("%Y-%m-%d %H:%M:%S"), a.status] for a in attendance]
+    if with_names and fmt != 'dat':
+        header = ["ID الموظف", "الاسم", "UID", "الوقت", "الحالة"]
+        rows = [[a.user_id, getattr(a, "name", "") or "", a.uid,
+                 a.timestamp.strftime("%Y-%m-%d %H:%M:%S"), a.status] for a in attendance]
 
     if fmt == 'csv':
         buf = io.StringIO()
@@ -2274,6 +2282,432 @@ def api_attendance_export_download(token, filename):
         mimetype=entry["mimetype"],
         headers={"Content-Disposition": build_content_disposition(entry["filename"])}
     )
+
+
+# ===========================================================================
+# الأرشيف: حفظ سجلات الحضور داخل الهاتف
+# ===========================================================================
+# الغاية: ألا نعتمد على ذاكرة الجهاز ولا على اتصال الفرع في كل مرة نحتاج
+# فيها السجلات. الأرشفة نسخ فقط: لا شيء يُحذف من الجهاز أبدًا.
+#  - لا تكرار: المفتاح (الجهاز، رقم الموظف، الوقت، الحالة، نوع البصمة)،
+#    فإعادة الأرشفة لا تضيف إلا الجديد.
+#  - تُحفظ مع كل أرشفة أسماء الموظفين وقتها، فتبقى ظاهرة في التقارير
+#    حتى بعد حذف الموظف من الجهاز.
+#  - الكتابة كلها في عملية واحدة: إما تُحفظ كاملة أو لا يتغير شيء.
+#  - القراءة من الجهاز هي نفسها قراءة السجلات الموثوقة أعلاه، فلا يُحفظ
+#    إلا السجل السليم.
+
+ARCHIVE_FILE = "archive.db"
+ARCHIVE_SCHEMA_VERSION = 1
+MAX_ARCHIVE_VIEW_ROWS = 500
+MAX_ARCHIVE_RESTORE_BYTES = 150 * 1024 * 1024
+_ARCHIVE_JOB_TTL_SECONDS = 1800
+_archive_write_lock = threading.Lock()
+_archive_jobs = {}
+
+_ARCHIVE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS records (
+    device_id TEXT NOT NULL, user_id TEXT NOT NULL, ts TEXT NOT NULL,
+    status INTEGER NOT NULL, punch INTEGER NOT NULL, uid INTEGER NOT NULL,
+    PRIMARY KEY (device_id, user_id, ts, status, punch)
+);
+CREATE INDEX IF NOT EXISTS idx_records_device_ts ON records (device_id, ts);
+CREATE TABLE IF NOT EXISTS employees (
+    device_id TEXT NOT NULL, user_id TEXT NOT NULL, uid INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (device_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS devices (
+    device_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
+    started TEXT NOT NULL, finished TEXT NOT NULL, ok INTEGER NOT NULL,
+    read_count INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT ''
+);
+"""
+_ARCHIVE_COLUMNS = {
+    "records": ["device_id", "user_id", "ts", "status", "punch", "uid"],
+    "employees": ["device_id", "user_id", "uid", "name", "seen_at"],
+    "devices": ["device_id", "name", "ip"],
+}
+
+
+def _archive_db(path=None):
+    db = sqlite3.connect(path or _path(ARCHIVE_FILE), timeout=30)
+    db.row_factory = sqlite3.Row
+    db.executescript(_ARCHIVE_SCHEMA)
+    db.execute(f"PRAGMA user_version = {ARCHIVE_SCHEMA_VERSION}")
+    return db
+
+
+def _now_str():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _archive_save(device, records, users, started, stats):
+    """يحفظ كل شيء في عملية واحدة. يرجع عدد السجلات الجديدة فعلًا."""
+    did = device["id"]
+    rows = []
+    for user_id, uid, status, punch, ts in records:
+        try:
+            uid_i = int(uid)
+        except (TypeError, ValueError):
+            uid_i = 0
+        rows.append((did, str(user_id), ts.strftime("%Y-%m-%d %H:%M:%S"), int(status or 0), int(punch or 0), uid_i))
+    with _archive_write_lock:
+        db = _archive_db()
+        try:
+            count = lambda: db.execute("SELECT COUNT(*) FROM records WHERE device_id=?", (did,)).fetchone()[0]
+            before = count()
+            db.executemany("INSERT OR IGNORE INTO records (device_id,user_id,ts,status,punch,uid) VALUES (?,?,?,?,?,?)", rows)
+            added = count() - before
+            db.execute("INSERT OR IGNORE INTO devices (device_id,name,ip) VALUES (?,?,?)", (did, device["name"], device["ip"]))
+            db.execute("UPDATE devices SET name=?, ip=? WHERE device_id=?", (device["name"], device["ip"], did))
+            now = _now_str()
+            for u in users or []:
+                uid_u = getattr(u, "user_id", "")
+                if uid_u in (None, ""):
+                    continue
+                name = (getattr(u, "name", "") or "").strip()
+                db.execute("INSERT OR IGNORE INTO employees (device_id,user_id,uid,name,seen_at) VALUES (?,?,?,?,?)",
+                           (did, str(uid_u), int(getattr(u, "uid", 0) or 0), name, now))
+                # الاسم الفارغ لا يمحو اسمًا محفوظًا من قبل
+                db.execute("UPDATE employees SET uid=?, seen_at=?, name=CASE WHEN ?<>'' THEN ? ELSE name END "
+                           "WHERE device_id=? AND user_id=?",
+                           (int(getattr(u, "uid", 0) or 0), now, name, name, did, str(uid_u)))
+            db.execute("INSERT INTO runs (device_id,started,finished,ok,read_count,added,skipped,note) VALUES (?,?,?,?,?,?,?,?)",
+                       (did, started, now, 1, len(rows), added, int(stats.get("skipped", 0)), _skipped_note(stats)))
+            db.commit()
+            return added
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+
+def _archive_note_failure(device, started, message):
+    """يسجّل محاولة فاشلة (لا يمس السجلات المحفوظة). أفضل جهد."""
+    try:
+        with _archive_write_lock:
+            db = _archive_db()
+            try:
+                db.execute("INSERT OR IGNORE INTO devices (device_id,name,ip) VALUES (?,?,?)", (device["id"], device["name"], device["ip"]))
+                db.execute("INSERT INTO runs (device_id,started,finished,ok,note) VALUES (?,?,?,0,?)",
+                           (device["id"], started, _now_str(), message[:300]))
+                db.commit()
+            finally:
+                db.close()
+    except Exception:
+        pass
+
+
+def _archive_one_device(device):
+    """يؤرشف جهازًا واحدًا. يرجع قاموس النتيجة."""
+    started = _now_str()
+    res = {"device_id": device["id"], "name": device["name"], "ok": False,
+           "read": 0, "added": 0, "skipped": 0, "note": "", "message": ""}
+    if not check_connectivity(device["ip"]):
+        res["message"] = "الجهاز غير متصل"
+        _archive_note_failure(device, started, res["message"])
+        return res
+    stats = {}
+    try:
+        with get_device_lock(device["ip"]):
+            records = _read_attendance_raw(device, stats)
+            users = None
+            try:
+                conn, _proto = connect_reliable(device, timeout=ATTENDANCE_TIMEOUT)
+                try:
+                    users, _declared, _complete = fetch_users_verified(conn)
+                finally:
+                    try:
+                        conn.disconnect()
+                    except Exception:
+                        pass
+            except Exception:
+                users = None      # الأسماء إضافة؛ فشلها لا يمنع حفظ السجلات
+        added = _archive_save(device, records, users, started, stats)
+    except Exception as e:
+        res["message"] = f"تعذّرت الأرشفة: {e}"
+        _archive_note_failure(device, started, res["message"])
+        log_action(device["name"], "أرشفة", f"✕ فشل: {e}")
+        return res
+    res.update({"ok": True, "read": len(records), "added": added,
+                "skipped": stats.get("skipped", 0), "note": _skipped_note(stats),
+                "names_saved": users is not None})
+    log_action(device["name"], "أرشفة", f"✓ قُرئ {len(records)} وأُضيف {added} جديدًا"
+               + (f" (تُخطّي {stats['skipped']} غير صالح)" if stats.get("skipped") else "")
+               + ("" if users is not None else " — تعذّر حفظ الأسماء"))
+    return res
+
+
+def _run_archive_job(job_id, devices):
+    job = _archive_jobs[job_id]
+    try:
+        for d in devices:
+            job["current"] = d["name"]
+            job["results"].append(_archive_one_device(d))
+            job["done"] += 1
+        job["status"] = "done"
+    except Exception as e:           # حماية أخيرة: لا تُترك المهمة معلّقة
+        job["status"] = "error"
+        job["message"] = str(e)
+    finally:
+        job["current"] = ""
+
+
+@app.route('/api/archive/start', methods=['POST'])
+def api_archive_start():
+    data = request.json or {}
+    requested = data.get('device_ids')
+    all_devices = load_devices()
+    if requested in (None, "all"):
+        devices = list(all_devices)
+    else:
+        wanted = [str(x) for x in (requested if isinstance(requested, list) else [requested])]
+        devices = [d for d in all_devices if d["id"] in wanted]
+    if not devices:
+        return jsonify({"success": False, "message": "لا يوجد جهاز للأرشفة"}), 400
+
+    now = datetime.now()
+    for jid in [j for j, v in _archive_jobs.items() if (now - v["created"]).total_seconds() > _ARCHIVE_JOB_TTL_SECONDS]:
+        _archive_jobs.pop(jid, None)
+    busy = {d["id"] for v in _archive_jobs.values() if v["status"] == "running" for d in v["devices"]}
+    if any(d["id"] in busy for d in devices):
+        for jid, v in _archive_jobs.items():
+            if v["status"] == "running":
+                return jsonify({"success": False, "message": "هناك أرشفة جارية لأحد هذه الأجهزة", "job_id": jid}), 409
+
+    job_id = str(uuid.uuid4())
+    _archive_jobs[job_id] = {"status": "running", "total": len(devices), "done": 0, "results": [],
+                             "current": "", "message": "", "created": now, "devices": devices}
+    threading.Thread(target=_run_archive_job, args=(job_id, devices), daemon=True).start()
+    return jsonify({"success": True, "job_id": job_id, "total": len(devices)})
+
+
+@app.route('/api/archive/status/<job_id>', methods=['GET'])
+def api_archive_status(job_id):
+    job = _archive_jobs.get(job_id)
+    if not job:
+        return jsonify({"success": False, "message": "عملية الأرشفة غير موجودة"}), 404
+    out = {k: v for k, v in job.items() if k not in ("created", "devices")}
+    out["success"] = True
+    return jsonify(out)
+
+
+@app.route('/api/archive/summary', methods=['GET'])
+def api_archive_summary():
+    current = {d["id"]: d for d in load_devices()}
+    db = _archive_db()
+    try:
+        stats = {r["device_id"]: r for r in db.execute(
+            "SELECT device_id, COUNT(*) n, MIN(ts) first, MAX(ts) last FROM records GROUP BY device_id")}
+        names = {r["device_id"]: r["name"] for r in db.execute("SELECT device_id, name FROM devices")}
+        emp = {r["device_id"]: r["n"] for r in db.execute("SELECT device_id, COUNT(*) n FROM employees GROUP BY device_id")}
+        last_run = {}
+        for r in db.execute("SELECT * FROM runs WHERE id IN (SELECT MAX(id) FROM runs GROUP BY device_id)"):
+            last_run[r["device_id"]] = {"ok": bool(r["ok"]), "finished": r["finished"], "added": r["added"], "note": r["note"]}
+        last_ok = {r["device_id"]: r["finished"] for r in db.execute(
+            "SELECT device_id, MAX(finished) AS finished FROM runs WHERE ok=1 GROUP BY device_id")}
+    finally:
+        db.close()
+    ids = list(current) + [i for i in stats if i not in current] + [i for i in names if i not in current and i not in stats]
+    out = []
+    for i in ids:
+        st = stats.get(i)
+        out.append({"device_id": i, "name": (current.get(i) or {}).get("name") or names.get(i) or i,
+                    "in_app": i in current, "records": st["n"] if st else 0,
+                    "first": st["first"] if st else None, "last": st["last"] if st else None,
+                    "employees": emp.get(i, 0), "last_archive": last_ok.get(i), "last_run": last_run.get(i)})
+    size = os.path.getsize(_path(ARCHIVE_FILE)) if os.path.exists(_path(ARCHIVE_FILE)) else 0
+    return jsonify({"success": True, "devices": out, "db_bytes": size})
+
+
+def _like_escape(text):
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _archive_query(device_id, start_str, end_str, query, limit=None):
+    """يرجع (إجمالي المطابق، الصفوف الأحدث أولًا). التاريخ يُتحقق منه كما في العرض العادي."""
+    where, args = ["r.device_id = ?"], [device_id]
+    if start_str and end_str:
+        datetime.strptime(start_str, '%Y-%m-%d'); datetime.strptime(end_str, '%Y-%m-%d')
+        where.append("r.ts >= ? AND r.ts <= ?")
+        args += [f"{start_str} 00:00:00", f"{end_str} 23:59:59"]
+    q = (query or "").strip()
+    if q:
+        pat = f"%{_like_escape(q)}%"
+        where.append("(r.user_id LIKE ? ESCAPE '\\' OR CAST(r.uid AS TEXT) LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\')")
+        args += [pat, pat, pat]
+    base = ("FROM records r LEFT JOIN employees e ON e.device_id = r.device_id AND e.user_id = r.user_id "
+            "WHERE " + " AND ".join(where))
+    db = _archive_db()
+    try:
+        total = db.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
+        sql = ("SELECT r.user_id, r.uid, r.ts, r.status, COALESCE(e.name,'') AS name " + base +
+               " ORDER BY r.ts DESC, r.rowid DESC")
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        return total, [dict(r) for r in db.execute(sql, args)]
+    finally:
+        db.close()
+
+
+@app.route('/api/archive/view', methods=['GET'])
+def api_archive_view():
+    device_id = request.args.get('device_id', '')
+    if not device_id:
+        return jsonify({"success": False, "message": "لا يوجد جهاز محدد"}), 400
+    try:
+        total, rows = _archive_query(device_id, request.args.get('start', ''), request.args.get('end', ''),
+                                     request.args.get('q', ''), MAX_ARCHIVE_VIEW_ROWS)
+    except ValueError:
+        return jsonify({"success": False, "message": "تاريخ غير صالح"}), 400
+    records = [{"user_id": r["user_id"], "uid": r["uid"], "name": r["name"],
+                "timestamp": r["ts"], "status": r["status"]} for r in rows]
+    return jsonify({"success": True, "records": records, "total": total, "shown": len(records),
+                    "truncated": total > len(records)})
+
+
+def _cache_export(filename, mimetype, content):
+    token = str(uuid.uuid4())
+    now = datetime.now()
+    _export_cache[token] = {"filename": filename, "mimetype": mimetype, "content": content, "created": now}
+    for t in [t for t, v in _export_cache.items() if (now - v["created"]).total_seconds() > _EXPORT_TOKEN_TTL_SECONDS]:
+        _export_cache.pop(t, None)
+    return token
+
+
+@app.route('/api/archive/export/prepare', methods=['POST'])
+def api_archive_export_prepare():
+    data = request.json or {}
+    device_id = data.get('device_id') or ''
+    fmt = data.get('format', 'xlsx')
+    start_str, end_str = data.get('start', ''), data.get('end', '')
+    if not device_id:
+        return jsonify({"success": False, "message": "لا يوجد جهاز محدد"}), 400
+    if fmt not in ('xlsx', 'csv', 'dat'):
+        return jsonify({"success": False, "message": "صيغة غير معروفة"}), 400
+    try:
+        _total, rows = _archive_query(device_id, start_str, end_str, data.get('q', ''))
+    except ValueError:
+        return jsonify({"success": False, "message": "تاريخ غير صالح"}), 400
+    if not rows:
+        return jsonify({"success": False, "message": "لا توجد سجلات مؤرشفة مطابقة"}), 404
+    db = _archive_db()
+    try:
+        r = db.execute("SELECT name FROM devices WHERE device_id=?", (device_id,)).fetchone()
+    finally:
+        db.close()
+    dev_name = (next((d["name"] for d in load_devices() if d["id"] == device_id), None)
+                or (r["name"] if r else "") or device_id)
+    attendance = [SimpleNamespace(user_id=x["user_id"], uid=x["uid"], name=x["name"], status=x["status"],
+                                  timestamp=datetime.strptime(x["ts"], "%Y-%m-%d %H:%M:%S")) for x in rows]
+    filename, mimetype, content = _build_export_file({"name": dev_name}, attendance, start_str, end_str, fmt, with_names=True)
+    filename = "أرشيف_" + filename
+    token = _cache_export(filename, mimetype, content)
+    log_action(dev_name, "تصدير من الأرشيف", f"✓ {fmt} — {len(rows)} سجل")
+    return jsonify({"success": True, "token": token, "filename": filename, "count": len(rows)})
+
+
+@app.route('/api/archive/backup/prepare', methods=['POST'])
+def api_archive_backup_prepare():
+    """نسخة متسقة من ملف الأرشيف (واجهة النسخ المدمجة في SQLite، آمنة أثناء الكتابة)."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        src = _archive_db()
+        try:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        with open(tmp, "rb") as f:
+            content = f.read()
+    except Exception as e:
+        return jsonify({"success": False, "message": f"تعذّر تجهيز النسخة: {e}"}), 500
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    filename = f"zkcontrol-archive-{datetime.now().strftime('%Y%m%d-%H%M')}.db"
+    token = _cache_export(filename, "application/octet-stream", content)
+    return jsonify({"success": True, "token": token, "filename": filename, "bytes": len(content)})
+
+
+def _archive_validate_file(path):
+    """يتأكد أن الملف قاعدة بيانات أرشيف سليمة. يرفع ValueError برسالة عربية."""
+    try:
+        db = sqlite3.connect(path)
+        try:
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValueError("الملف تالف")
+            for table, cols in _ARCHIVE_COLUMNS.items():
+                have = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+                if not have or any(c not in have for c in cols):
+                    raise ValueError("الملف ليس نسخة أرشيف من هذا التطبيق")
+        finally:
+            db.close()
+    except sqlite3.DatabaseError:
+        raise ValueError("الملف ليس قاعدة بيانات صالحة")
+
+
+@app.route('/api/archive/restore', methods=['POST'])
+def api_archive_restore():
+    """يدمج نسخة احتياطية في الأرشيف الحالي: يضيف الناقص فقط ولا يحذف ولا يستبدل شيئًا."""
+    import base64
+    import tempfile
+    data = request.json or {}
+    try:
+        raw = base64.b64decode(data.get('file_b64') or '', validate=False)
+    except Exception:
+        return jsonify({"success": False, "message": "تعذّر قراءة الملف"}), 400
+    if not raw:
+        return jsonify({"success": False, "message": "الملف فارغ"}), 400
+    if len(raw) > MAX_ARCHIVE_RESTORE_BYTES:
+        return jsonify({"success": False, "message": "الملف أكبر من الحد المسموح"}), 400
+    fd, tmp = tempfile.mkstemp(suffix=".db")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        try:
+            _archive_validate_file(tmp)
+        except ValueError as e:
+            return jsonify({"success": False, "message": str(e)}), 400
+        with _archive_write_lock:
+            db = _archive_db()
+            try:
+                db.execute("ATTACH DATABASE ? AS src", (tmp,))
+                incoming = db.execute("SELECT COUNT(*) FROM src.records").fetchone()[0]
+                before = db.execute("SELECT COUNT(*) FROM main.records").fetchone()[0]
+                db.execute("INSERT OR IGNORE INTO main.records (device_id,user_id,ts,status,punch,uid) "
+                           "SELECT device_id,user_id,ts,status,punch,uid FROM src.records")
+                added = db.execute("SELECT COUNT(*) FROM main.records").fetchone()[0] - before
+                db.execute("INSERT OR IGNORE INTO main.employees (device_id,user_id,uid,name,seen_at) "
+                           "SELECT device_id,user_id,uid,name,seen_at FROM src.employees")
+                db.execute("INSERT OR IGNORE INTO main.devices (device_id,name,ip) SELECT device_id,name,ip FROM src.devices")
+                db.commit()
+                db.execute("DETACH DATABASE src")
+            except Exception as e:
+                db.rollback()
+                return jsonify({"success": False, "message": f"تعذّر الدمج: {e}"}), 500
+            finally:
+                db.close()
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    log_action("الأرشيف", "استرجاع نسخة", f"✓ في الملف {incoming} وأُضيف {added} جديدًا")
+    return jsonify({"success": True, "in_file": incoming, "added": added})
 
 
 # ===========================================================================

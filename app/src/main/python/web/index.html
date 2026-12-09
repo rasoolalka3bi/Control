@@ -299,6 +299,10 @@ button.btn:disabled { opacity: .55; }
     border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; font-size: 12.5px; line-height: 1.9;
 }
 .net-note { font-size: 12px; color: var(--text-dim); line-height: 1.7; margin-top: 10px; }
+.arch-dev { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 10px; }
+.arch-dev h4 { margin: 0 0 6px; font-size: 14px; }
+.arch-meta { font-size: 12px; color: var(--text-dim); line-height: 1.8; }
+.arch-ok { color: var(--success, #137333); }
 .net-warn { font-size: 12.5px; color: var(--warning); line-height: 1.7; margin-top: 8px; }
 .missing-list {
     display: block; max-height: 110px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
@@ -323,6 +327,7 @@ button.btn:disabled { opacity: .55; }
 <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 <symbol id="i-sync" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"/></symbol>
 <symbol id="i-export" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
 <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
 <symbol id="i-devices" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
 <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5M3.05 13a9 9 0 1 0 2.13-6.36L3 8"/><path d="M12 7v5l4 2"/></symbol>
@@ -369,6 +374,10 @@ button.btn:disabled { opacity: .55; }
             <button class="service-tile" onclick="openScreen('export')">
                 <div class="tile-icon" style="background:#6f42c1"><svg><use href="#i-export"/></svg></div>
                 <span>تصدير</span>
+            </button>
+            <button class="service-tile" onclick="openScreen('archive')">
+                <div class="tile-icon" style="background:#0b7285"><svg><use href="#i-archive"/></svg></div>
+                <span>الأرشيف</span>
             </button>
             <button class="service-tile" onclick="openScreen('employees')">
                 <div class="tile-icon" style="background:#137333"><svg><use href="#i-users"/></svg></div>
@@ -531,6 +540,53 @@ button.btn:disabled { opacity: .55; }
                     <button class="btn purple" style="flex:1" onclick="exportFile('csv')">CSV</button>
                     <button class="btn purple" style="flex:1" onclick="exportFile('dat')">.dat</button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== شاشة: الأرشيف ===== -->
+    <div class="screen" id="screen-archive">
+        <div class="screen-header">
+            <button class="back-btn" onclick="closeScreen()"><svg><use href="#i-back"/></svg></button>
+            <h2>الأرشيف</h2>
+        </div>
+        <div class="screen-body">
+            <div class="card">
+                <h3><svg><use href="#i-archive"/></svg> سجلات محفوظة في الهاتف</h3>
+                <p class="card-note">تُنسخ سجلات الحضور من الجهاز إلى هذا الهاتف، فتبقى متاحة بدون اتصال بالجهاز.
+                    الأرشفة نسخ فقط، لا يُحذف شيء من الجهاز. وإعادتها لا تكرّر ما حُفظ.</p>
+                <p class="net-warn">⚠️ الأرشيف محفوظ في هذا الهاتف فقط. حذف التطبيق أو مسح بياناته يمسحه، فخذ نسخة احتياطية بين حين وآخر.</p>
+                <button class="btn" id="archive-all-btn" onclick="startArchive(null)">أرشفة كل الأجهزة</button>
+                <div id="archive-progress"></div>
+                <div id="archive-summary"></div>
+            </div>
+
+            <div class="card">
+                <h3><svg><use href="#i-eye"/></svg> عرض الأرشيف</h3>
+                <label>الجهاز</label>
+                <select id="archive-device"></select>
+                <label>من تاريخ</label>
+                <input type="date" id="archive-start">
+                <label>إلى تاريخ</label>
+                <input type="date" id="archive-end">
+                <input type="text" id="archive-search" placeholder="بحث بالرقم أو الاسم..." style="margin-top:10px">
+                <button class="btn" onclick="loadArchiveView()">عرض</button>
+                <div class="result-box" id="archive-results"></div>
+                <label>تصدير من الأرشيف (بنفس الفترة والبحث)</label>
+                <div class="btn-row">
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('xlsx')">Excel</button>
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('csv')">CSV</button>
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('dat')">.dat</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3><svg><use href="#i-file"/></svg> نسخة احتياطية للأرشيف</h3>
+                <p class="card-note">نزّل نسخة من الأرشيف واحفظها خارج الهاتف. والاسترجاع يضيف الناقص فقط،
+                    ولا يحذف ولا يستبدل شيئًا مما في الأرشيف الحالي.</p>
+                <button class="btn purple" onclick="backupArchive()">تنزيل نسخة من الأرشيف</button>
+                <button class="btn outline" onclick="document.getElementById('archive-restore-file').click()">استرجاع من ملف</button>
+                <input type="file" id="archive-restore-file" accept=".db" style="display:none" onchange="restoreArchive(this)">
             </div>
         </div>
     </div>
@@ -868,6 +924,7 @@ window.addEventListener('hashchange', renderRoute);
 function onScreenOpen(name) {
     if (name === 'sync') { fillDeviceSelect('custom-sync-device'); fillDeviceSelect('sync-single-device'); loadSchedules(); }
     if (name === 'export') { fillDeviceSelect('view-device'); fillDeviceSelect('export-device'); }
+    if (name === 'archive') { loadArchiveSummary(); }
     if (name === 'employees') {
         ['emp-list-device', 'emp-add-device', 'emp-export-device', 'emp-import-device', 'emp-match-device', 'emp-delete-device'].forEach(id => fillDeviceSelect(id));
         resetDeleteList();
@@ -1313,6 +1370,132 @@ async function loadAttendanceView() {
     box.innerHTML = note + diag + res.records.map(r =>
         `<div class="result-line">ID: ${escapeHtml(String(r.user_id))} | UID: ${r.uid} | ${r.timestamp} | الحالة: ${r.status}</div>`
     ).join('');
+}
+
+// ==========================================================================
+// الأرشيف
+// ==========================================================================
+let archiveSummary = [];
+let archivePollTimer = null;
+
+function archiveStatusLabel(d) {
+    if (d.last_run && !d.last_run.ok) return `<span class="net-warn">آخر محاولة فشلت: ${escapeHtml(d.last_run.note || '')}</span>`;
+    return '';
+}
+
+async function loadArchiveSummary() {
+    const res = await apiGet('/api/archive/summary');
+    const box = document.getElementById('archive-summary');
+    if (!res.success) { box.innerHTML = `<p class="empty-hint">${escapeHtml(res.message || 'تعذّر تحميل الأرشيف')}</p>`; return; }
+    archiveSummary = res.devices;
+    if (!res.devices.length) { box.innerHTML = '<p class="empty-hint">لا توجد أجهزة</p>'; return; }
+    box.innerHTML = res.devices.map(d => `
+        <div class="arch-dev">
+            <h4>${escapeHtml(d.name)}${d.in_app ? '' : ' (غير موجود في التطبيق)'}</h4>
+            <div class="arch-meta">
+                المحفوظ: <b>${d.records}</b> سجل · الموظفون المحفوظة أسماؤهم: ${d.employees}<br>
+                ${d.records ? `من ${escapeHtml(d.first)}<br>إلى ${escapeHtml(d.last)}<br>` : 'لم تتم أرشفته بعد<br>'}
+                ${d.last_archive ? 'آخر أرشفة ناجحة: ' + escapeHtml(d.last_archive) : ''}
+                ${archiveStatusLabel(d)}
+            </div>
+            ${d.in_app ? `<button class="btn outline" onclick="startArchive('${escapeHtml(d.device_id)}')">أرشفة هذا الجهاز الآن</button>` : ''}
+        </div>`).join('');
+    const sel = document.getElementById('archive-device');
+    const current = sel.value;
+    sel.innerHTML = res.devices.map(d => `<option value="${escapeHtml(d.device_id)}">${escapeHtml(d.name)} (${d.records})</option>`).join('');
+    if (current && res.devices.some(d => d.device_id === current)) sel.value = current;
+}
+
+async function startArchive(deviceId) {
+    const progress = document.getElementById('archive-progress');
+    progress.innerHTML = '<p class="empty-hint">جارِ بدء الأرشفة...</p>';
+    const res = await apiPost('/api/archive/start', {device_ids: deviceId ? [deviceId] : 'all'});
+    if (!res.success && !res.job_id) { progress.innerHTML = `<p class="net-warn">${escapeHtml(res.message || 'تعذّر البدء')}</p>`; return; }
+    pollArchive(res.job_id);
+}
+
+function pollArchive(jobId) {
+    clearTimeout(archivePollTimer);
+    const progress = document.getElementById('archive-progress');
+    const tick = async () => {
+        const s = await apiGet('/api/archive/status/' + encodeURIComponent(jobId));
+        if (!s.success) { progress.innerHTML = `<p class="net-warn">${escapeHtml(s.message || 'فُقدت المتابعة')}</p>`; return; }
+        const lines = s.results.map(r => r.ok
+            ? `<div class="arch-meta arch-ok">✓ ${escapeHtml(r.name)}: قُرئ ${r.read} وأُضيف ${r.added} جديدًا${r.names_saved === false ? ' (تعذّر حفظ الأسماء)' : ''}${r.note ? '<br><span class="net-warn">⚠️ ' + escapeHtml(r.note) + '</span>' : ''}</div>`
+            : `<div class="net-warn">✕ ${escapeHtml(r.name)}: ${escapeHtml(r.message)}</div>`).join('');
+        if (s.status === 'running') {
+            progress.innerHTML = `<p class="empty-hint">جارِ الأرشفة (${s.done} من ${s.total})${s.current ? ' — ' + escapeHtml(s.current) : ''}...</p>` + lines;
+            archivePollTimer = setTimeout(tick, 1500);
+        } else {
+            progress.innerHTML = (s.status === 'error' ? `<p class="net-warn">توقفت الأرشفة: ${escapeHtml(s.message)}</p>` : '<p class="empty-hint">انتهت الأرشفة</p>') + lines;
+            loadArchiveSummary();
+        }
+    };
+    tick();
+}
+
+function archiveFilters() {
+    return {
+        device_id: document.getElementById('archive-device').value,
+        start: document.getElementById('archive-start').value,
+        end: document.getElementById('archive-end').value,
+        q: document.getElementById('archive-search').value,
+    };
+}
+
+async function loadArchiveView() {
+    const f = archiveFilters();
+    const box = document.getElementById('archive-results');
+    if (!f.device_id) { showToast('اختر الجهاز أولاً', 'error'); return; }
+    if ((f.start && !f.end) || (!f.start && f.end)) { showToast('حدّد تاريخ البداية والنهاية معًا', 'error'); return; }
+    box.innerHTML = '<p class="empty-hint">جارِ التحميل...</p>';
+    const res = await apiGet('/api/archive/view?' + new URLSearchParams(f).toString());
+    if (!res.success) { box.innerHTML = `<p class="empty-hint">${escapeHtml(res.message)}</p>`; return; }
+    if (!res.records.length) { box.innerHTML = '<p class="empty-hint">لا توجد سجلات مؤرشفة مطابقة</p>'; return; }
+    const more = res.truncated ? `<p class="net-note">يُعرض أحدث ${res.shown} من ${res.total} سجل. ضيّق الفترة أو صدّر الملف للباقي.</p>`
+                               : `<p class="net-note">${res.total} سجل</p>`;
+    box.innerHTML = more + res.records.map(r =>
+        `<div class="result-line">${r.name ? escapeHtml(r.name) + ' | ' : ''}ID: ${escapeHtml(String(r.user_id))} | ${r.timestamp} | الحالة: ${r.status}</div>`
+    ).join('');
+}
+
+async function exportArchive(format) {
+    const f = archiveFilters();
+    if (!f.device_id) { showToast('اختر الجهاز أولاً', 'error'); return; }
+    if ((f.start && !f.end) || (!f.start && f.end)) { showToast('حدّد تاريخ البداية والنهاية معًا', 'error'); return; }
+    const res = await apiPost('/api/archive/export/prepare', {...f, format});
+    if (!res.success) { showToast(res.message || 'تعذّر التصدير', 'error'); return; }
+    startDownload(res.token, res.filename);
+    showToast(`بدأ تنزيل ${res.count} سجل`, 'success');
+}
+
+function startDownload(token, filename) {
+    const a = document.createElement('a');
+    a.href = '/api/attendance/export/download/' + encodeURIComponent(token) + '/' + encodeURIComponent(filename);
+    a.click();
+}
+
+async function backupArchive() {
+    const res = await apiPost('/api/archive/backup/prepare', {});
+    if (!res.success) { showToast(res.message || 'تعذّر تجهيز النسخة', 'error'); return; }
+    startDownload(res.token, res.filename);
+    showToast('بدأ تنزيل نسخة الأرشيف. احفظها خارج الهاتف.', 'success');
+}
+
+async function restoreArchive(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    const ok = await showConfirm('استرجاع نسخة الأرشيف',
+        'سيُضاف إلى الأرشيف الحالي ما ينقصه من هذا الملف فقط. لا يُحذف ولا يُستبدل شيء مما فيه الآن.', {danger: false});
+    if (!ok) return;
+    showToast('جارِ الاسترجاع...', 'success');
+    let b64;
+    try { b64 = await readFileAsBase64(file); } catch (e) { showToast('تعذّرت قراءة الملف', 'error'); return; }
+    const res = await apiPost('/api/archive/restore', {file_b64: b64});
+    if (!res.success) { showToast(res.message || 'تعذّر الاسترجاع', 'error'); return; }
+    showToast(`في الملف ${res.in_file} سجل، وأُضيف ${res.added} جديدًا`, 'success');
+    loadArchiveSummary();
 }
 
 let exportRetryTimer = null;
