@@ -1303,9 +1303,14 @@ async function loadAttendanceView() {
 
     const res = await apiGet('/api/attendance/view?' + params.toString());
     if (!res.success) { box.innerHTML = `<p class="empty-hint">${res.message}</p>`; return; }
-    if (!res.records.length) { box.innerHTML = '<p class="empty-hint">لا توجد سجلات مطابقة</p>'; return; }
+    if (!res.records.length) {
+        box.innerHTML = (res.note ? `<p class="net-warn">⚠️ ${escapeHtml(res.note)}</p>` : '') +
+            '<p class="empty-hint">لا توجد سجلات مطابقة</p>';
+        return;
+    }
 
-    box.innerHTML = res.records.map(r =>
+    const note = res.note ? `<p class="net-warn">⚠️ ${escapeHtml(res.note)}</p>` : '';
+    box.innerHTML = note + res.records.map(r =>
         `<div class="result-line">ID: ${r.user_id} | UID: ${r.uid} | ${r.timestamp} | الحالة: ${r.status}</div>`
     ).join('');
 }
@@ -1337,6 +1342,7 @@ async function attemptExportPrepare(payload) {
         a.href = '/api/attendance/export/download/' + encodeURIComponent(res.token) + '/' + encodeURIComponent(res.filename);
         a.click();
         showToast('بدأ تنزيل الملف', 'success');
+        if (res.note) showConfirm('تنبيه بخصوص السجلات', escapeHtml(res.note), {danger: false});
         return;
     }
 
