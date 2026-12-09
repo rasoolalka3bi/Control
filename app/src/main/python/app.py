@@ -37,6 +37,38 @@ CONNECT_TIMEOUT = 1.5  # فحص اتصال سريع (ثوانٍ)
 ZK_TIMEOUT = 5
 
 # ---------------------------------------------------------------------------
+# تسامح مع سجلات الحضور ذات التاريخ المستحيل
+# ---------------------------------------------------------------------------
+# الجهاز يخزّن كل شهر على أنه 31 يومًا، والمكتبة تحوّل وقت كل سجل إلى تاريخ
+# حقيقي. لو وُجد سجل واحد بتاريخ لا وجود له (31 تشرين الثاني، 30 شباط ...
+# بسبب ساعة جهاز خاطئة وقت البصمة أو سجل تالف) ترفع المكتبة الخطأ
+# "day is out of range for month" وتفشل قراءة كل السجلات.
+# نغلّف دالة التحويل: أثناء قراءة الحضور فقط (علم خاص بالخيط الحالي) تُرجع
+# None بدل رفع الخطأ، فيُتخطّى السجل التالف وحده ويُحصى. خارج قراءة الحضور
+# (مثل قراءة وقت الجهاز) يبقى السلوك الأصلي كما هو.
+_tolerant_time = threading.local()
+
+
+def _install_tolerant_time_decoding():
+    original = getattr(ZK, "_ZK__decode_time", None)
+    if original is None or getattr(original, "_zk_tolerant", False):
+        return
+
+    def tolerant(self, t):
+        try:
+            return original(self, t)
+        except ValueError:
+            if getattr(_tolerant_time, "on", False):
+                return None
+            raise
+
+    tolerant._zk_tolerant = True
+    ZK._ZK__decode_time = tolerant
+
+
+_install_tolerant_time_decoding()
+
+# ---------------------------------------------------------------------------
 # قفل مستقل لكل جهاز (بعنوان IP) - يمنع تعارض أكثر من اتصال بروتوكول واحد
 # في نفس اللحظة على نفس الجهاز (مثلاً: مزامنة مجدولة + مزامنة يدوية في نفس
 # الثانية)، وهو خطر حقيقي أصبح ممكنًا بعد تفعيل threaded=True في الخادم.
@@ -1893,16 +1925,35 @@ def api_employees_match_prepare():
 # API: الحضور (عرض فقط) + التصدير (ملف فعلي)
 # ===========================================================================
 
-def _fetch_attendance_filtered(device, start_str, end_str, query=""):
+def _skipped_note(stats):
+    """جملة قصيرة تُعرض للمستخدم عند تخطي سجلات تالفة (أو نص فارغ)."""
+    n = (stats or {}).get("skipped", 0)
+    if not n:
+        return ""
+    return (f"تم تخطي {n} سجل بتاريخ غير صالح (غالبًا بسبب ساعة الجهاز وقت البصمة "
+            "أو سجل تالف في ذاكرته). بقية السجلات سليمة وظاهرة.")
+
+
+def _fetch_attendance_filtered(device, start_str, end_str, query="", stats=None):
+    """stats: قاموس اختياري يُملأ بـ skipped (عدد السجلات المتخطاة لتاريخها المستحيل)."""
     with get_device_lock(device["ip"]):
         conn = None
         try:
             zk = ZK(device["ip"], port=4370, timeout=ZK_TIMEOUT, password=int(device.get("comm_key", 0) or 0), force_udp=True, ommit_ping=True)
             conn = zk.connect()
-            attendance = conn.get_attendance()
+            _tolerant_time.on = True
+            try:
+                attendance = conn.get_attendance()
+            finally:
+                _tolerant_time.on = False
         finally:
             if conn:
                 conn.disconnect()
+
+    valid = [a for a in attendance if a.timestamp is not None]
+    if stats is not None:
+        stats["skipped"] = len(attendance) - len(valid)
+    attendance = valid
 
     if start_str and end_str:
         start_dt = datetime.strptime(start_str, '%Y-%m-%d')
@@ -1939,8 +1990,9 @@ def api_attendance_view():
     if not check_connectivity(device["ip"]):
         return jsonify({"success": False, "message": f"الجهاز ({device['name']}) غير متصل حاليًا"}), 400
 
+    stats = {}
     try:
-        attendance = _fetch_attendance_filtered(device, start_str, end_str, query)
+        attendance = _fetch_attendance_filtered(device, start_str, end_str, query, stats)
     except Exception as e:
         return jsonify({"success": False, "message": f"تعذّر الاتصال: {e}"}), 500
 
@@ -1951,7 +2003,8 @@ def api_attendance_view():
         "status": a.status,
     } for a in attendance]
 
-    return jsonify({"success": True, "records": records, "count": len(records)})
+    return jsonify({"success": True, "records": records, "count": len(records),
+                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats)})
 
 
 @app.route('/api/attendance/export', methods=['GET'])
@@ -1969,14 +2022,16 @@ def api_attendance_export():
     if not check_connectivity(device["ip"]):
         return Response(f"الجهاز ({device['name']}) غير متصل حاليًا", status=400)
 
+    stats = {}
     try:
-        attendance = _fetch_attendance_filtered(device, start_str, end_str, "")
+        attendance = _fetch_attendance_filtered(device, start_str, end_str, "", stats)
     except Exception as e:
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
         return Response(f"تعذّر الاتصال: {e}", status=500)
 
     filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
-    log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل")
+    log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل"
+               + (f" (تُخطّي {stats['skipped']} بتاريخ غير صالح)" if stats.get("skipped") else ""))
     return Response(content, mimetype=mimetype, headers={"Content-Disposition": build_content_disposition(filename)})
 
 
@@ -2040,8 +2095,9 @@ def api_attendance_export_prepare():
     if not check_connectivity(device["ip"]):
         return jsonify({"success": False, "message": f"الجهاز ({device['name']}) غير متصل حاليًا", "offline": True}), 400
 
+    stats = {}
     try:
-        attendance = _fetch_attendance_filtered(device, start_str, end_str, "")
+        attendance = _fetch_attendance_filtered(device, start_str, end_str, "", stats)
         filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
     except Exception as e:
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
@@ -2052,7 +2108,8 @@ def api_attendance_export_prepare():
         "filename": filename, "mimetype": mimetype, "content": content,
         "created": datetime.now(),
     }
-    log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل (جاهز للتنزيل)")
+    log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل (جاهز للتنزيل)"
+               + (f" (تُخطّي {stats['skipped']} بتاريخ غير صالح)" if stats.get("skipped") else ""))
 
     # تنظيف أي رموز قديمة منتهية الصلاحية
     now = datetime.now()
@@ -2060,7 +2117,8 @@ def api_attendance_export_prepare():
     for t in expired:
         _export_cache.pop(t, None)
 
-    return jsonify({"success": True, "token": token, "filename": filename})
+    return jsonify({"success": True, "token": token, "filename": filename,
+                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats)})
 
 
 @app.route('/api/attendance/export/download/<token>/<path:filename>', methods=['GET'])
