@@ -19,6 +19,8 @@ import uuid
 import threading
 import time
 from urllib.parse import quote
+from struct import unpack
+from types import SimpleNamespace
 
 app = Flask(__name__, static_folder=None)
 
@@ -35,38 +37,6 @@ MAX_HISTORY_LINES = 200
 MAX_NOTIFICATIONS = 100
 CONNECT_TIMEOUT = 1.5  # فحص اتصال سريع (ثوانٍ)
 ZK_TIMEOUT = 5
-
-# ---------------------------------------------------------------------------
-# تسامح مع سجلات الحضور ذات التاريخ المستحيل
-# ---------------------------------------------------------------------------
-# الجهاز يخزّن كل شهر على أنه 31 يومًا، والمكتبة تحوّل وقت كل سجل إلى تاريخ
-# حقيقي. لو وُجد سجل واحد بتاريخ لا وجود له (31 تشرين الثاني، 30 شباط ...
-# بسبب ساعة جهاز خاطئة وقت البصمة أو سجل تالف) ترفع المكتبة الخطأ
-# "day is out of range for month" وتفشل قراءة كل السجلات.
-# نغلّف دالة التحويل: أثناء قراءة الحضور فقط (علم خاص بالخيط الحالي) تُرجع
-# None بدل رفع الخطأ، فيُتخطّى السجل التالف وحده ويُحصى. خارج قراءة الحضور
-# (مثل قراءة وقت الجهاز) يبقى السلوك الأصلي كما هو.
-_tolerant_time = threading.local()
-
-
-def _install_tolerant_time_decoding():
-    original = getattr(ZK, "_ZK__decode_time", None)
-    if original is None or getattr(original, "_zk_tolerant", False):
-        return
-
-    def tolerant(self, t):
-        try:
-            return original(self, t)
-        except ValueError:
-            if getattr(_tolerant_time, "on", False):
-                return None
-            raise
-
-    tolerant._zk_tolerant = True
-    ZK._ZK__decode_time = tolerant
-
-
-_install_tolerant_time_decoding()
 
 # ---------------------------------------------------------------------------
 # قفل مستقل لكل جهاز (بعنوان IP) - يمنع تعارض أكثر من اتصال بروتوكول واحد
@@ -1925,35 +1895,194 @@ def api_employees_match_prepare():
 # API: الحضور (عرض فقط) + التصدير (ملف فعلي)
 # ===========================================================================
 
+ATTENDANCE_TIMEOUT = 15          # قراءة السجلات كبيرة وقد تمر عبر أكثر من نفق
+ATTENDANCE_ATTEMPTS = 3
+ATTENDANCE_RECORD_SIZES = (8, 16, 40)   # الأحجام المعروفة لسجل الحضور (بايت)
+ATTENDANCE_MIN_YEAR = 2001       # وقت صفري يُفكّ إلى 2000-01-01: خانة فارغة لا بصمة
+ATTENDANCE_MAX_FUTURE_DAYS = 2   # سماح لانحراف ساعة الجهاز قليلًا عن اليوم
+ATTENDANCE_BAD_RATIO = 0.10      # فوق هذه النسبة من التالف نعتبر القراءة مشكوكًا فيها
+
+
+def _decode_zk_time(raw):
+    """يفك وقت سجل الحضور (4 بايت) كما تفعل المكتبة، ويرجع None إن لم يكن
+    تاريخًا ممكنًا. الجهاز يعدّ كل شهر 31 يومًا، فقد ينتج تاريخ مستحيل."""
+    t = unpack("<I", raw)[0]
+    second = t % 60
+    t //= 60
+    minute = t % 60
+    t //= 60
+    hour = t % 24
+    t //= 24
+    day = t % 31 + 1
+    t //= 31
+    month = t % 12 + 1
+    t //= 12
+    try:
+        return datetime(t + 2000, month, day, hour, minute, second)
+    except ValueError:
+        return None
+
+
+def _attendance_size_candidates(total, declared):
+    """أحجام السجل الممكنة، الأقرب إلى عدد السجلات المعلَن أولًا.
+
+    المكتبة تقسم حجم البيانات على العدد المعلَن وتأخذ الناتج حجمًا للسجل؛
+    فإن لم يتطابق الرقمان تمامًا (بيانات مبتورة، أو بصمة جديدة بين القراءتين)
+    خرج حجم خاطئ كـ 37 أو 43 وتحلّلت كل السجلات بعد الأول بإزاحة متراكمة.
+    هنا لا نقسم أبدًا: نقبل فقط الأحجام المعروفة التي تقسم البيانات بلا باقٍ."""
+    cands = [s for s in ATTENDANCE_RECORD_SIZES if total > 0 and total % s == 0]
+    if declared:
+        cands.sort(key=lambda s: abs(total // s - declared))
+    return cands
+
+
+def _parse_attendance_payload(payload, size, users):
+    """يحلّل البيانات الخام إلى سجلات. يرجع قائمة (user_id, uid, status, punch, وقت أو None)."""
+    by_uid = {u.uid: u.user_id for u in users}
+    by_id = {str(u.user_id): u.uid for u in users}
+    out = []
+    for off in range(0, len(payload) - size + 1, size):
+        rec = payload[off:off + size]
+        if size == 8:
+            uid, status, ts, punch = unpack("<HB4sB", rec)
+            user_id = by_uid.get(uid, str(uid))
+        elif size == 16:
+            num, ts, status, punch, _res, _work = unpack("<I4sBB2sI", rec)
+            user_id = str(num)
+            uid = by_id.get(user_id, num)
+        else:
+            uid, raw_id, status, ts, punch, _sp = unpack("<H24sB4sB8s", rec)
+            user_id = raw_id.split(b"\x00")[0].decode(errors="ignore")
+        out.append((user_id, uid, status, punch, _decode_zk_time(ts)))
+    return out
+
+
+def _attendance_record_ok(rec, latest):
+    user_id, uid, _status, _punch, ts = rec
+    if ts is None or ts.year < ATTENDANCE_MIN_YEAR or ts > latest:
+        return False
+    # خانة فارغة أو بايتات مبعثرة: لا رقم موظف يمكن قراءته
+    return bool(user_id) and not (uid == 0 and user_id == "0")
+
+
+def _read_attendance_once(device, timeout):
+    """محاولة قراءة واحدة. ترجع قاموسًا فيه السجلات (أو None إن لم تكتمل)
+    وأرقام التشخيص."""
+    conn, protocol = connect_reliable(device, timeout=timeout)
+    info = {"protocol": protocol, "declared": 0, "bytes": 0, "size": 0,
+            "records": None, "problem": "", "short": False}
+    try:
+        conn.read_sizes()
+        try:
+            info["declared"] = int(getattr(conn, "records", 0) or 0)
+        except (TypeError, ValueError):
+            info["declared"] = 0
+        if info["declared"] == 0:
+            info["records"] = []
+            return info
+        blob, _n = conn.read_with_buffer(const.CMD_ATTLOG_RRQ)
+        info["bytes"] = len(blob)
+        if len(blob) < 4:
+            info["problem"] = "لم تصل بيانات"
+            return info
+        total = unpack("<I", blob[:4])[0]
+        if len(blob) - 4 < total:
+            info["problem"] = f"وصل {len(blob) - 4} من {total} بايت"
+            return info
+        payload = blob[4:4 + total]
+        cands = _attendance_size_candidates(total, info["declared"])
+        if not cands:
+            info["problem"] = f"حجم البيانات {total} لا يوافق أي حجم سجل معروف"
+            return info
+        size = cands[0]
+        # البيانات سليمة البنية (اكتمل طولها المعلَن وقُسمت بلا باقٍ). فإن كان
+        # عددها أقل من المعلَن فهذا لا يُرفض: نعيد المحاولة ثم نعرض ما وصل مع تنبيه
+        info["short"] = (total // size) < info["declared"] * 0.99
+        users = []
+        if size in (8, 16):          # هذان الشكلان لا يحملان رقم الموظف الكامل
+            users, _declared, _complete = fetch_users_verified(conn)
+        info["size"] = size
+        info["records"] = _parse_attendance_payload(payload, size, users)
+        return info
+    finally:
+        try:
+            conn.disconnect()
+        except Exception:
+            pass
+
+
+def _read_attendance_raw(device, stats):
+    """يقرأ سجلات الحضور بالاتصال الأقوى أولًا ويعيد المحاولة عند النقص أو التلف.
+    يرجع قائمة السجلات الصالحة فقط ويملأ stats بأرقام التشخيص."""
+    latest = datetime.now() + timedelta(days=ATTENDANCE_MAX_FUTURE_DAYS)
+    best = None
+    last_error = None
+    attempts = 0
+    for attempts in range(1, ATTENDANCE_ATTEMPTS + 1):
+        try:
+            info = _read_attendance_once(device, ATTENDANCE_TIMEOUT)
+        except Exception as e:
+            last_error = e
+            info = None
+        if info is not None and info["records"] is not None:
+            good = [r for r in info["records"] if _attendance_record_ok(r, latest)]
+            info["good"] = good
+            info["bad"] = len(info["records"]) - len(good)
+            total = len(info["records"])
+            info["bad_ratio"] = (info["bad"] / total) if total else 0.0
+            if best is None or (info["short"], info["bad_ratio"]) < (best["short"], best["bad_ratio"]):
+                best = info
+            if info["bad_ratio"] <= ATTENDANCE_BAD_RATIO and not info["short"]:
+                break
+        elif info is not None:
+            last_error = RuntimeError(info["problem"])
+        if attempts < ATTENDANCE_ATTEMPTS:
+            time.sleep(0.5)
+    if best is None:
+        raise RuntimeError(f"لم تصل سجلات الحضور كاملة بعد {attempts} محاولات ({last_error})")
+    stats.update({
+        "skipped": best["bad"], "declared": best["declared"], "bytes": best["bytes"],
+        "record_size": best["size"], "protocol": best["protocol"], "attempts": attempts,
+        "parsed": len(best["records"]), "reliable": best["bad_ratio"] <= ATTENDANCE_BAD_RATIO,
+        "short": best["short"],
+    })
+    return best["good"]
+
+
 def _skipped_note(stats):
-    """جملة قصيرة تُعرض للمستخدم عند تخطي سجلات تالفة (أو نص فارغ)."""
-    n = (stats or {}).get("skipped", 0)
-    if not n:
+    """تنبيهات تُعرض للمستخدم: سجلات تُخطّيت، أو قراءة غير موثوقة (أو نص فارغ)."""
+    stats = stats or {}
+    parts = []
+    n = stats.get("skipped", 0)
+    if n:
+        parts.append(f"تم تخطي {n} سجل غير صالح (وقت صفري أو مستحيل، أو بلا رقم موظف).")
+    if stats.get("reliable") is False:
+        parts.append("نسبة كبيرة من البيانات القادمة من الجهاز تالفة، فالقراءة غير موثوقة. "
+                     "أعد المحاولة، وإن تكرر فالسبب غالبًا ضعف الاتصال بالجهاز.")
+    if stats.get("short"):
+        parts.append(f"أعلن الجهاز {stats['declared']} سجلًا ووصل {stats['parsed']} فقط، "
+                     "فقد تكون بعض السجلات لم تصل. أعد المحاولة للتأكد.")
+    return " ".join(parts)
+
+
+def _attendance_diag(stats):
+    """سطر تشخيص قصير بأرقام القراءة الفعلية (أو نص فارغ إن لم تُجرَ قراءة)."""
+    if not stats or "declared" not in stats:
         return ""
-    return (f"تم تخطي {n} سجل بتاريخ غير صالح (غالبًا بسبب ساعة الجهاز وقت البصمة "
-            "أو سجل تالف في ذاكرته). بقية السجلات سليمة وظاهرة.")
+    link = "الأقوى" if stats.get("protocol") == "TCP" else "الأضعف"
+    return (f"تشخيص القراءة: أعلن الجهاز {stats['declared']} سجلًا، وصل {stats['bytes']} بايت، "
+            f"حجم السجل {stats['record_size']}، قُرئ {stats['parsed']}، الاتصال {link}، "
+            f"المحاولات {stats['attempts']}.")
 
 
 def _fetch_attendance_filtered(device, start_str, end_str, query="", stats=None):
-    """stats: قاموس اختياري يُملأ بـ skipped (عدد السجلات المتخطاة لتاريخها المستحيل)."""
+    """stats: قاموس اختياري يُملأ بأرقام القراءة (انظر _read_attendance_raw)."""
+    local_stats = stats if stats is not None else {}
     with get_device_lock(device["ip"]):
-        conn = None
-        try:
-            zk = ZK(device["ip"], port=4370, timeout=ZK_TIMEOUT, password=int(device.get("comm_key", 0) or 0), force_udp=True, ommit_ping=True)
-            conn = zk.connect()
-            _tolerant_time.on = True
-            try:
-                attendance = conn.get_attendance()
-            finally:
-                _tolerant_time.on = False
-        finally:
-            if conn:
-                conn.disconnect()
+        records = _read_attendance_raw(device, local_stats)
 
-    valid = [a for a in attendance if a.timestamp is not None]
-    if stats is not None:
-        stats["skipped"] = len(attendance) - len(valid)
-    attendance = valid
+    attendance = [SimpleNamespace(user_id=r[0], uid=r[1], status=r[2], punch=r[3], timestamp=r[4])
+                  for r in records]
 
     if start_str and end_str:
         start_dt = datetime.strptime(start_str, '%Y-%m-%d')
@@ -1994,7 +2123,7 @@ def api_attendance_view():
     try:
         attendance = _fetch_attendance_filtered(device, start_str, end_str, query, stats)
     except Exception as e:
-        return jsonify({"success": False, "message": f"تعذّر الاتصال: {e}"}), 500
+        return jsonify({"success": False, "message": f"تعذّرت قراءة السجلات: {e}"}), 500
 
     records = [{
         "user_id": a.user_id,
@@ -2004,7 +2133,8 @@ def api_attendance_view():
     } for a in attendance]
 
     return jsonify({"success": True, "records": records, "count": len(records),
-                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats)})
+                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats),
+                    "diag": _attendance_diag(stats)})
 
 
 @app.route('/api/attendance/export', methods=['GET'])
@@ -2027,11 +2157,12 @@ def api_attendance_export():
         attendance = _fetch_attendance_filtered(device, start_str, end_str, "", stats)
     except Exception as e:
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
-        return Response(f"تعذّر الاتصال: {e}", status=500)
+        return Response(f"تعذّرت قراءة السجلات: {e}", status=500)
 
     filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
     log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل"
-               + (f" (تُخطّي {stats['skipped']} بتاريخ غير صالح)" if stats.get("skipped") else ""))
+               + (f" (تُخطّي {stats['skipped']} غير صالح)" if stats.get("skipped") else "")
+               + f" — {_attendance_diag(stats)}")
     return Response(content, mimetype=mimetype, headers={"Content-Disposition": build_content_disposition(filename)})
 
 
@@ -2101,7 +2232,7 @@ def api_attendance_export_prepare():
         filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
     except Exception as e:
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
-        return jsonify({"success": False, "message": f"تعذّر الاتصال: {e}"}), 500
+        return jsonify({"success": False, "message": f"تعذّرت قراءة السجلات: {e}"}), 500
 
     token = str(uuid.uuid4())
     _export_cache[token] = {
@@ -2109,7 +2240,8 @@ def api_attendance_export_prepare():
         "created": datetime.now(),
     }
     log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل (جاهز للتنزيل)"
-               + (f" (تُخطّي {stats['skipped']} بتاريخ غير صالح)" if stats.get("skipped") else ""))
+               + (f" (تُخطّي {stats['skipped']} غير صالح)" if stats.get("skipped") else "")
+               + f" — {_attendance_diag(stats)}")
 
     # تنظيف أي رموز قديمة منتهية الصلاحية
     now = datetime.now()
@@ -2118,7 +2250,8 @@ def api_attendance_export_prepare():
         _export_cache.pop(t, None)
 
     return jsonify({"success": True, "token": token, "filename": filename,
-                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats)})
+                    "skipped": stats.get("skipped", 0), "note": _skipped_note(stats),
+                    "diag": _attendance_diag(stats)})
 
 
 @app.route('/api/attendance/export/download/<token>/<path:filename>', methods=['GET'])

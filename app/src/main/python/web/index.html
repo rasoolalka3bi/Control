@@ -1303,15 +1303,15 @@ async function loadAttendanceView() {
 
     const res = await apiGet('/api/attendance/view?' + params.toString());
     if (!res.success) { box.innerHTML = `<p class="empty-hint">${res.message}</p>`; return; }
+    const note = res.note ? `<p class="net-warn">⚠️ ${escapeHtml(res.note)}</p>` : '';
+    const diag = res.diag ? `<p class="net-note">${escapeHtml(res.diag)}</p>` : '';
     if (!res.records.length) {
-        box.innerHTML = (res.note ? `<p class="net-warn">⚠️ ${escapeHtml(res.note)}</p>` : '') +
-            '<p class="empty-hint">لا توجد سجلات مطابقة</p>';
+        box.innerHTML = note + '<p class="empty-hint">لا توجد سجلات مطابقة</p>' + diag;
         return;
     }
 
-    const note = res.note ? `<p class="net-warn">⚠️ ${escapeHtml(res.note)}</p>` : '';
-    box.innerHTML = note + res.records.map(r =>
-        `<div class="result-line">ID: ${r.user_id} | UID: ${r.uid} | ${r.timestamp} | الحالة: ${r.status}</div>`
+    box.innerHTML = note + diag + res.records.map(r =>
+        `<div class="result-line">ID: ${escapeHtml(String(r.user_id))} | UID: ${r.uid} | ${r.timestamp} | الحالة: ${r.status}</div>`
     ).join('');
 }
 
