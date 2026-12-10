@@ -1035,7 +1035,7 @@ def _write_fingers_verified(conn, user_obj, fingers):
     return confirmed, f"لم تُحفظ {len(last_missing)} بصمة على الجهاز بشكل صحيح"
 
 
-def _run_import_job(job_id, device, employees, overwrite, skip_fingers=False, restart_device=False):
+def _run_import_job(job_id, device, employees, overwrite, skip_fingers=False):
     from zk.user import User
 
     job = _import_jobs[job_id]
@@ -1118,22 +1118,6 @@ def _run_import_job(job_id, device, employees, overwrite, skip_fingers=False, re
                     conn.refresh_data()
                 except Exception:
                     pass  # تحديث بيانات الجهاز تحسين إضافي فقط
-
-                # بعض الطرازات لا تُحمّل القوالب الجديدة في ذاكرة المطابقة
-                # إلا بعد إعادة التشغيل، فتبدو البصمة مسجّلة ولا تعمل
-                if restart_device and job["fingers"] > 0:
-                    try:
-                        if device_disabled:
-                            try:
-                                conn.enable_device()
-                            except Exception:
-                                pass
-                            device_disabled = False
-                        conn.restart()
-                        job["restarted"] = True
-                        conn = None  # الجهاز يقطع الجلسة فور إعادة التشغيل
-                    except Exception as e:
-                        job["restart_error"] = str(e)
             finally:
                 if conn:
                     if device_disabled:
@@ -1174,13 +1158,11 @@ def api_employees_import_start():
         "status": "running", "total": len(employees), "done": 0,
         "added": 0, "updated": 0, "skipped": 0, "fingers": 0, "fingers_sent": 0,
         "failed": [], "finger_failed": [], "message": "", "protocol": None,
-        "restarted": False, "restart_error": "",
         "created": now, "device_name": device["name"],
     }
     threading.Thread(target=_run_import_job,
                      args=(job_id, device, employees, bool(data.get('overwrite', False)),
-                           bool(data.get('skip_fingers', False)),
-                           bool(data.get('restart_device', False))),
+                           bool(data.get('skip_fingers', False))),
                      daemon=True).start()
     return jsonify({"success": True, "job_id": job_id})
 
