@@ -513,7 +513,12 @@ button.btn:disabled { opacity: .55; }
                 </div>
 
                 <button class="btn" onclick="loadAttendanceView()">عرض السجلات</button>
-                <button class="btn outline" onclick="archiveFromLive()">حفظ هذا الجهاز في الأرشيف</button>
+                <label>تصدير من الجهاز (بنفس الفترة والبحث)</label>
+                <div class="btn-row">
+                    <button class="btn purple" style="flex:1" onclick="exportLive('xlsx')">Excel</button>
+                    <button class="btn purple" style="flex:1" onclick="exportLive('csv')">CSV</button>
+                    <button class="btn purple" style="flex:1" onclick="exportLive('dat')">.dat</button>
+                </div>
                 <div class="result-box" id="view-results"></div>
             </div>
             </div>
@@ -874,6 +879,24 @@ function showConfirm(title, message, {danger=false} = {}) {
     });
 }
 
+// نافذة معلومات فقط: زر «إغلاق» واحد (لا تأكيد ولا إلغاء لأنه لا يوجد إجراء)
+function showInfo(title, message) {
+    return new Promise(resolve => {
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay';
+        overlay.innerHTML = `
+            <div class="modal-sheet">
+                <h3>${title}</h3>
+                <p>${message}</p>
+                <button class="btn" id="info-close">إغلاق</button>
+            </div>`;
+        document.body.appendChild(overlay);
+        const close = () => { overlay.remove(); resolve(); };
+        overlay.querySelector('#info-close').onclick = close;
+        overlay.onclick = (e) => { if (e.target === overlay) close(); };
+    });
+}
+
 // تحذير عند اختيار جهاز غير متصل قبل تنفيذ أي عملية عليه
 async function warnIfOffline(deviceId) {
     const d = devicesCache.find(x => x.id === deviceId);
@@ -956,14 +979,6 @@ function onScreenOpen(name) {
     }
     if (name === 'notifications') { loadNotifications(); apiPost('/api/notifications/read'); }
     if (name === 'settings') { loadSettings(); loadHistory(); }
-}
-
-// من تبويب «من الجهاز مباشرة»: أرشفة الجهاز المختار وعرض تقدّمها في تبويب الأرشيف
-function archiveFromLive() {
-    const id = document.getElementById('view-device').value;
-    if (!id) { showToast('اختر الجهاز أولاً', 'error'); return; }
-    switchTab('attendance', 'archive');
-    startArchive(id);
 }
 
 // ==========================================================================
@@ -1503,6 +1518,72 @@ function startDownload(token, filename) {
     const a = document.createElement('a');
     a.href = '/api/attendance/export/download/' + encodeURIComponent(token) + '/' + encodeURIComponent(filename);
     a.click();
+}
+
+// ----- تصدير مباشر من الجهاز (نفس الجهاز والفترة والبحث في العرض) -----
+let exportRetryTimer = null;
+let exportRetryCount = 0;
+const EXPORT_MAX_RETRIES = 30;      // حتى 5 دقائق تقريبًا (30 × 10 ثانية)
+const EXPORT_RETRY_DELAY_MS = 10000;
+
+async function exportLive(format) {
+    const deviceId = document.getElementById('view-device').value;
+    if (!deviceId) { showToast('اختر الجهاز أولاً', 'error'); return; }
+    const usePeriod = document.getElementById('view-use-period').checked;
+    const start = usePeriod ? document.getElementById('view-start').value : '';
+    const end = usePeriod ? document.getElementById('view-end').value : '';
+    if (usePeriod && (!start || !end)) { showToast('حدّد تاريخ البداية والنهاية معًا', 'error'); return; }
+    if (!(await warnIfOffline(deviceId))) return;
+    cancelExportRetry(); // ألغِ أي محاولة سابقة معلّقة قبل بدء تصدير جديد
+    attemptExportPrepare({device_id: deviceId, start, end, q: document.getElementById('view-search').value, format});
+}
+
+async function attemptExportPrepare(payload) {
+    hideExportRetryStatus();
+    const res = await apiPost('/api/attendance/export/prepare', payload);
+
+    if (res.success) {
+        exportRetryCount = 0;
+        // الملف جاهز فعليًا في الخادم - التنزيل الآن فوري بدون أي اتصال بالجهاز
+        startDownload(res.token, res.filename);
+        showToast('بدأ تنزيل الملف', 'success');
+        if (res.note) showConfirm('تنبيه بخصوص السجلات', escapeHtml(res.note), {danger: false});
+        return;
+    }
+
+    if (res.offline && exportRetryCount < EXPORT_MAX_RETRIES) {
+        exportRetryCount++;
+        showExportRetryStatus(`⚠️ ${res.message} — إعادة المحاولة تلقائيًا (${exportRetryCount}/${EXPORT_MAX_RETRIES})`);
+        exportRetryTimer = setTimeout(() => attemptExportPrepare(payload), EXPORT_RETRY_DELAY_MS);
+    } else {
+        showToast(res.message || 'تعذّر التصدير', 'error');
+        hideExportRetryStatus();
+    }
+}
+
+function cancelExportRetry() {
+    if (exportRetryTimer) { clearTimeout(exportRetryTimer); exportRetryTimer = null; }
+    exportRetryCount = 0;
+    hideExportRetryStatus();
+}
+
+function showExportRetryStatus(message) {
+    let box = document.getElementById('export-retry-status');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'export-retry-status';
+        box.className = 'card';
+        box.innerHTML = `<p style="margin:0; font-size:12.5px; color:var(--warning);" id="export-retry-text"></p>
+                          <button class="btn outline" style="margin-top:8px;" onclick="cancelExportRetry()">إلغاء إعادة المحاولة</button>`;
+        document.querySelector('#screen-attendance > .screen-body').appendChild(box);
+    }
+    document.getElementById('export-retry-text').textContent = message;
+    box.style.display = 'block';
+}
+
+function hideExportRetryStatus() {
+    const box = document.getElementById('export-retry-status');
+    if (box) box.style.display = 'none';
 }
 
 async function backupArchive() {
@@ -2211,7 +2292,7 @@ async function showDeviceHardware(deviceId) {
     if (!info.success) { showToast(info.message || 'تعذّرت قراءة المعلومات', 'error'); return; }
 
     const line = (label, value) => `${label}: ${value ? escapeHtml(value) : 'غير متاح'}`;
-    await showConfirm(escapeHtml(info.device_name_saved || 'معلومات الجهاز'), [
+    await showInfo(escapeHtml(info.device_name_saved || 'معلومات الجهاز'), [
         line('نسخة خوارزمية البصمة', info.fp_version),
         line('الطراز', info.device_name),
         line('المنصّة', info.platform),
