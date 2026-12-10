@@ -367,29 +367,21 @@ button.btn:disabled { opacity: .55; }
         </div>
 
         <div class="services-grid">
-            <button class="service-tile" onclick="openScreen('sync')">
-                <div class="tile-icon" style="background:#1a73e8"><svg><use href="#i-sync"/></svg></div>
-                <span>مزامنة</span>
-            </button>
-            <button class="service-tile" onclick="openScreen('export')">
-                <div class="tile-icon" style="background:#6f42c1"><svg><use href="#i-export"/></svg></div>
-                <span>تصدير</span>
-            </button>
-            <button class="service-tile" onclick="openScreen('archive')">
-                <div class="tile-icon" style="background:#0b7285"><svg><use href="#i-archive"/></svg></div>
-                <span>الأرشيف</span>
+            <button class="service-tile" onclick="openScreen('devices')">
+                <div class="tile-icon" style="background:#b06000"><svg><use href="#i-devices"/></svg></div>
+                <span>الأجهزة</span>
             </button>
             <button class="service-tile" onclick="openScreen('employees')">
                 <div class="tile-icon" style="background:#137333"><svg><use href="#i-users"/></svg></div>
                 <span>الموظفين</span>
             </button>
-            <button class="service-tile" onclick="openScreen('devices')">
-                <div class="tile-icon" style="background:#b06000"><svg><use href="#i-devices"/></svg></div>
-                <span>الأجهزة</span>
+            <button class="service-tile" onclick="openScreen('attendance')">
+                <div class="tile-icon" style="background:#0b7285"><svg><use href="#i-clock"/></svg></div>
+                <span>الحضور</span>
             </button>
-            <button class="service-tile" onclick="openScreen('history')">
-                <div class="tile-icon" style="background:#374151"><svg><use href="#i-history"/></svg></div>
-                <span>سجل العمليات</span>
+            <button class="service-tile" onclick="openScreen('backup')">
+                <div class="tile-icon" style="background:#6f42c1"><svg><use href="#i-file"/></svg></div>
+                <span>النسخ الاحتياطي</span>
             </button>
             <button class="service-tile" onclick="openScreen('settings')">
                 <div class="tile-icon" style="background:#c5221f"><svg><use href="#i-settings"/></svg></div>
@@ -411,42 +403,6 @@ button.btn:disabled { opacity: .55; }
         <div class="screen-body">
             <button class="btn outline" onclick="clearNotifications()">مسح كل الإشعارات</button>
             <div id="notif-list" style="margin-top:12px;"></div>
-        </div>
-    </div>
-
-    <!-- ===== شاشة: المزامنة ===== -->
-    <div class="screen" id="screen-sync">
-        <div class="screen-header">
-            <button class="back-btn" onclick="closeScreen()"><svg><use href="#i-back"/></svg></button>
-            <h2>مزامنة</h2>
-        </div>
-        <div class="screen-body">
-            <div class="card">
-                <h3><svg><use href="#i-sync"/></svg> مزامنة سريعة (وقت الهاتف)</h3>
-                <button class="btn success" id="btn-sync-all" onclick="syncAllDevices()">مزامنة كل الأجهزة</button>
-                <label>الجهاز</label>
-                <select id="sync-single-device"></select>
-                <button class="btn" id="btn-sync-current" onclick="syncCurrentDevice()">مزامنة هذا الجهاز فقط</button>
-            </div>
-
-            <div class="card">
-                <h3><svg><use href="#i-clock"/></svg> تعيين وقت مخصص</h3>
-                <label>الجهاز</label>
-                <select id="custom-sync-device"></select>
-                <label>التاريخ والوقت</label>
-                <input type="datetime-local" id="custom-sync-datetime">
-                <button class="btn" onclick="submitCustomSync()">إرسال الوقت للجهاز</button>
-            </div>
-
-            <div class="card">
-                <h3><svg><use href="#i-clock"/></svg> جدولة تلقائية</h3>
-                <p class="empty-hint" style="margin-top:0; text-align:right;">
-                    كل جدولة مرتبطة بجهاز واحد أو أكثر، ولكل جدولة أوقاتها الخاصة بها.
-                </p>
-                <div id="schedules-list"></div>
-                <button class="btn outline" onclick="openAddScheduleForm()">➕ إضافة جدولة جديدة</button>
-                <p class="empty-hint">لضمان تنفيذ الجدولة حتى لو كان التطبيق مغلقًا، فعّل "السماح بالعمل في الخلفية" من قسم الإعدادات.</p>
-            </div>
         </div>
     </div>
 
@@ -494,14 +450,48 @@ button.btn:disabled { opacity: .55; }
         </div>
     </div>
 
-    <!-- ===== شاشة: التصدير ===== -->
-    <div class="screen" id="screen-export">
+    <!-- ===== شاشة: الحضور ===== -->
+    <div class="screen" id="screen-attendance">
         <div class="screen-header">
             <button class="back-btn" onclick="closeScreen()"><svg><use href="#i-back"/></svg></button>
-            <h2>تصدير</h2>
+            <h2>الحضور</h2>
         </div>
         <div class="screen-body">
-            <div class="card">
+            <div class="tabs">
+                <button data-tab="attendance:archive" class="active" onclick="switchTab('attendance','archive')">الأرشيف</button>
+                <button data-tab="attendance:live" onclick="switchTab('attendance','live')">من الجهاز مباشرة</button>
+            </div>
+            <div data-panel="attendance:archive">
+<div class="card">
+                <h3><svg><use href="#i-archive"/></svg> سجلات محفوظة في الهاتف</h3>
+                <p class="card-note">تُنسخ سجلات الحضور من الجهاز إلى هذا الهاتف، فتبقى متاحة بدون اتصال بالجهاز.
+                    الأرشفة نسخ فقط، لا يُحذف شيء من الجهاز. وإعادتها لا تكرّر ما حُفظ.</p>
+                <p class="net-warn">⚠️ الأرشيف محفوظ في هذا الهاتف فقط. حذف التطبيق أو مسح بياناته يمسحه، فخذ نسخة احتياطية بين حين وآخر.</p>
+                <button class="btn" id="archive-all-btn" onclick="startArchive(null)">أرشفة كل الأجهزة</button>
+                <div id="archive-progress"></div>
+                <div id="archive-summary"></div>
+            </div>
+<div class="card">
+                <h3><svg><use href="#i-eye"/></svg> عرض الأرشيف</h3>
+                <label>الجهاز</label>
+                <select id="archive-device"></select>
+                <label>من تاريخ</label>
+                <input type="date" id="archive-start">
+                <label>إلى تاريخ</label>
+                <input type="date" id="archive-end">
+                <input type="text" id="archive-search" placeholder="بحث بالرقم أو الاسم..." style="margin-top:10px">
+                <button class="btn" onclick="loadArchiveView()">عرض</button>
+                <div class="result-box" id="archive-results"></div>
+                <label>تصدير من الأرشيف (بنفس الفترة والبحث)</label>
+                <div class="btn-row">
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('xlsx')">Excel</button>
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('csv')">CSV</button>
+                    <button class="btn purple" style="flex:1" onclick="exportArchive('dat')">.dat</button>
+                </div>
+            </div>
+            </div>
+            <div data-panel="attendance:live" style="display:none">
+<div class="card">
                 <h3><svg><use href="#i-eye"/></svg> عرض السجلات</h3>
                 <label>الجهاز</label>
                 <select id="view-device"></select>
@@ -523,70 +513,65 @@ button.btn:disabled { opacity: .55; }
                 </div>
 
                 <button class="btn" onclick="loadAttendanceView()">عرض السجلات</button>
+                <button class="btn outline" onclick="archiveFromLive()">حفظ هذا الجهاز في الأرشيف</button>
                 <div class="result-box" id="view-results"></div>
             </div>
-
-            <div class="card">
-                <h3><svg><use href="#i-file"/></svg> تصدير كملف</h3>
-                <label>الجهاز</label>
-                <select id="export-device"></select>
-                <label>من تاريخ</label>
-                <input type="date" id="export-start">
-                <label>إلى تاريخ</label>
-                <input type="date" id="export-end">
-                <label>الصيغة</label>
-                <div class="btn-row">
-                    <button class="btn purple" style="flex:1" onclick="exportFile('xlsx')">Excel</button>
-                    <button class="btn purple" style="flex:1" onclick="exportFile('csv')">CSV</button>
-                    <button class="btn purple" style="flex:1" onclick="exportFile('dat')">.dat</button>
-                </div>
             </div>
         </div>
     </div>
 
-    <!-- ===== شاشة: الأرشيف ===== -->
-    <div class="screen" id="screen-archive">
+    <!-- ===== شاشة: النسخ الاحتياطي ===== -->
+    <div class="screen" id="screen-backup">
         <div class="screen-header">
             <button class="back-btn" onclick="closeScreen()"><svg><use href="#i-back"/></svg></button>
-            <h2>الأرشيف</h2>
+            <h2>النسخ الاحتياطي</h2>
         </div>
         <div class="screen-body">
-            <div class="card">
-                <h3><svg><use href="#i-archive"/></svg> سجلات محفوظة في الهاتف</h3>
-                <p class="card-note">تُنسخ سجلات الحضور من الجهاز إلى هذا الهاتف، فتبقى متاحة بدون اتصال بالجهاز.
-                    الأرشفة نسخ فقط، لا يُحذف شيء من الجهاز. وإعادتها لا تكرّر ما حُفظ.</p>
-                <p class="net-warn">⚠️ الأرشيف محفوظ في هذا الهاتف فقط. حذف التطبيق أو مسح بياناته يمسحه، فخذ نسخة احتياطية بين حين وآخر.</p>
-                <button class="btn" id="archive-all-btn" onclick="startArchive(null)">أرشفة كل الأجهزة</button>
-                <div id="archive-progress"></div>
-                <div id="archive-summary"></div>
+            <div class="tabs">
+                <button data-tab="backup:archive" class="active" onclick="switchTab('backup','archive')">الأرشيف</button>
+                <button data-tab="backup:employees" onclick="switchTab('backup','employees')">الموظفون وبصماتهم</button>
             </div>
-
-            <div class="card">
-                <h3><svg><use href="#i-eye"/></svg> عرض الأرشيف</h3>
-                <label>الجهاز</label>
-                <select id="archive-device"></select>
-                <label>من تاريخ</label>
-                <input type="date" id="archive-start">
-                <label>إلى تاريخ</label>
-                <input type="date" id="archive-end">
-                <input type="text" id="archive-search" placeholder="بحث بالرقم أو الاسم..." style="margin-top:10px">
-                <button class="btn" onclick="loadArchiveView()">عرض</button>
-                <div class="result-box" id="archive-results"></div>
-                <label>تصدير من الأرشيف (بنفس الفترة والبحث)</label>
-                <div class="btn-row">
-                    <button class="btn purple" style="flex:1" onclick="exportArchive('xlsx')">Excel</button>
-                    <button class="btn purple" style="flex:1" onclick="exportArchive('csv')">CSV</button>
-                    <button class="btn purple" style="flex:1" onclick="exportArchive('dat')">.dat</button>
-                </div>
-            </div>
-
-            <div class="card">
+            <div data-panel="backup:archive">
+<div class="card">
                 <h3><svg><use href="#i-file"/></svg> نسخة احتياطية للأرشيف</h3>
                 <p class="card-note">نزّل نسخة من الأرشيف واحفظها خارج الهاتف. والاسترجاع يضيف الناقص فقط،
                     ولا يحذف ولا يستبدل شيئًا مما في الأرشيف الحالي.</p>
                 <button class="btn purple" onclick="backupArchive()">تنزيل نسخة من الأرشيف</button>
                 <button class="btn outline" onclick="document.getElementById('archive-restore-file').click()">استرجاع من ملف</button>
                 <input type="file" id="archive-restore-file" accept=".db" style="display:none" onchange="restoreArchive(this)">
+            </div>
+            </div>
+            <div data-panel="backup:employees" style="display:none">
+<div class="card">
+                    <h3><svg><use href="#i-export"/></svg> تصدير الموظفين مع بصماتهم</h3>
+                    <label>الجهاز</label>
+                    <select id="emp-export-device"></select>
+                    <p class="card-note">يُحفظ ملف فيه بيانات الموظفين وبصمات أصابعهم. الوجوه لا تُنقل.
+                        الملف يحتوي بيانات حساسة، فلا ترسله في مجموعات عامة.</p>
+                    <button class="btn" id="emp-export-btn" onclick="exportEmployees()">تصدير الموظفين</button>
+                </div>
+<div class="card">
+                    <h3><svg><use href="#i-file"/></svg> استيراد الموظفين من ملف</h3>
+                    <label>الجهاز الذي سيُستورد إليه</label>
+                    <select id="emp-import-device"></select>
+                    <label>ملف التصدير (json)</label>
+                    <input type="file" id="emp-import-file" accept=".json,application/json">
+                    <div class="switch-row" style="margin-top:12px;">
+                        <span>الكتابة فوق الموظفين الموجودين</span>
+                        <label class="switch"><input type="checkbox" id="emp-import-overwrite"><span class="slider"></span></label>
+                    </div>
+                    <p class="card-note">عند الإيقاف، يُتخطّى أي رقم موظف موجود مسبقًا على الجهاز ولا يُمسّ.</p>
+                    <div class="switch-row" style="margin-top:12px;">
+                        <span>البيانات فقط بدون بصمات</span>
+                        <label class="switch"><input type="checkbox" id="emp-import-skip-fingers"><span class="slider"></span></label>
+                    </div>
+                    <p class="card-note">مفيد حين يرفض الجهاز الهدف بصمات جهاز آخر، أو حين تريد نقل الأسماء والأرقام فقط.</p>
+                    <button class="btn success" id="emp-import-btn" onclick="startEmployeesImport()">استيراد إلى الجهاز</button>
+                    <div id="emp-import-progress" style="display:none">
+                        <div class="progress-track"><div class="progress-fill" id="emp-import-bar"></div></div>
+                        <div class="job-status" id="emp-import-text"></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -601,7 +586,7 @@ button.btn:disabled { opacity: .55; }
             <div class="tabs">
                 <button id="emp-tab-list" class="active" onclick="switchEmpTab('list')">القائمة</button>
                 <button id="emp-tab-add" onclick="switchEmpTab('add')">إضافة</button>
-                <button id="emp-tab-tools" onclick="switchEmpTab('tools')">نقل ومطابقة</button>
+                <button id="emp-tab-tools" onclick="switchEmpTab('tools')">مطابقة</button>
                 <button id="emp-tab-delete" onclick="switchEmpTab('delete')">حذف</button>
             </div>
 
@@ -637,44 +622,7 @@ button.btn:disabled { opacity: .55; }
             </div>
 
             <div id="emp-panel-tools" style="display:none">
-                <div class="card">
-                    <h3><svg><use href="#i-export"/></svg> تصدير الموظفين مع بصماتهم</h3>
-                    <label>الجهاز</label>
-                    <select id="emp-export-device"></select>
-                    <p class="card-note">يُحفظ ملف فيه بيانات الموظفين وبصمات أصابعهم. الوجوه لا تُنقل.
-                        الملف يحتوي بيانات حساسة، فلا ترسله في مجموعات عامة.</p>
-                    <button class="btn" id="emp-export-btn" onclick="exportEmployees()">تصدير الموظفين</button>
-                </div>
-
-                <div class="card">
-                    <h3><svg><use href="#i-file"/></svg> استيراد الموظفين من ملف</h3>
-                    <label>الجهاز الذي سيُستورد إليه</label>
-                    <select id="emp-import-device"></select>
-                    <label>ملف التصدير (json)</label>
-                    <input type="file" id="emp-import-file" accept=".json,application/json">
-                    <div class="switch-row" style="margin-top:12px;">
-                        <span>الكتابة فوق الموظفين الموجودين</span>
-                        <label class="switch"><input type="checkbox" id="emp-import-overwrite"><span class="slider"></span></label>
-                    </div>
-                    <p class="card-note">عند الإيقاف، يُتخطّى أي رقم موظف موجود مسبقًا على الجهاز ولا يُمسّ.</p>
-                    <div class="switch-row" style="margin-top:12px;">
-                        <span>البيانات فقط بدون بصمات</span>
-                        <label class="switch"><input type="checkbox" id="emp-import-skip-fingers"><span class="slider"></span></label>
-                    </div>
-                    <p class="card-note">مفيد حين يرفض الجهاز الهدف بصمات جهاز آخر، أو حين تريد نقل الأسماء والأرقام فقط.</p>
-                    <div class="switch-row" style="margin-top:12px;">
-                        <span>إعادة تشغيل الجهاز بعد الاستيراد</span>
-                        <label class="switch"><input type="checkbox" id="emp-import-restart"><span class="slider"></span></label>
-                    </div>
-                    <p class="card-note">بعض الطرازات لا تتعرّف على البصمات الجديدة إلا بعد إعادة التشغيل. الجهاز يعود للعمل خلال دقيقة تقريبًا.</p>
-                    <button class="btn success" id="emp-import-btn" onclick="startEmployeesImport()">استيراد إلى الجهاز</button>
-                    <div id="emp-import-progress" style="display:none">
-                        <div class="progress-track"><div class="progress-fill" id="emp-import-bar"></div></div>
-                        <div class="job-status" id="emp-import-text"></div>
-                    </div>
-                </div>
-
-                <div class="card">
+<div class="card">
                     <h3><svg><use href="#i-search"/></svg> مطابقة أرقام الموظفين بملف إكسل</h3>
                     <label>الجهاز</label>
                     <select id="emp-match-device"></select>
@@ -730,6 +678,11 @@ button.btn:disabled { opacity: .55; }
             <h2>الأجهزة</h2>
         </div>
         <div class="screen-body">
+            <div class="tabs">
+                <button data-tab="devices:list" class="active" onclick="switchTab('devices','list')">الأجهزة</button>
+                <button data-tab="devices:time" onclick="switchTab('devices','time')">ضبط الوقت</button>
+            </div>
+            <div data-panel="devices:list">
             <div class="card">
                 <h3><svg><use href="#i-building"/></svg> الأجهزة المسجلة</h3>
                 <div id="devices-list"></div>
@@ -746,19 +699,36 @@ button.btn:disabled { opacity: .55; }
                 <div id="new-device-test-result" style="margin-top:8px; font-size:12.5px;"></div>
                 <button class="btn success" onclick="submitAddDevice()">إضافة الجهاز</button>
             </div>
-        </div>
-    </div>
-
-    <!-- ===== شاشة: سجل العمليات ===== -->
-    <div class="screen" id="screen-history">
-        <div class="screen-header">
-            <button class="back-btn" onclick="closeScreen()"><svg><use href="#i-back"/></svg></button>
-            <h2>سجل العمليات</h2>
-        </div>
-        <div class="screen-body">
+        
+            </div>
+            <div data-panel="devices:time" style="display:none">
             <div class="card">
-                <button class="btn danger" onclick="clearHistory()">مسح كل السجل</button>
-                <div class="result-box" id="history-list" style="margin-top:12px;"></div>
+                <h3><svg><use href="#i-sync"/></svg> مزامنة سريعة (وقت الهاتف)</h3>
+                <button class="btn success" id="btn-sync-all" onclick="syncAllDevices()">مزامنة كل الأجهزة</button>
+                <label>الجهاز</label>
+                <select id="sync-single-device"></select>
+                <button class="btn" id="btn-sync-current" onclick="syncCurrentDevice()">مزامنة هذا الجهاز فقط</button>
+            </div>
+
+            <div class="card">
+                <h3><svg><use href="#i-clock"/></svg> تعيين وقت مخصص</h3>
+                <label>الجهاز</label>
+                <select id="custom-sync-device"></select>
+                <label>التاريخ والوقت</label>
+                <input type="datetime-local" id="custom-sync-datetime">
+                <button class="btn" onclick="submitCustomSync()">إرسال الوقت للجهاز</button>
+            </div>
+
+            <div class="card">
+                <h3><svg><use href="#i-clock"/></svg> جدولة تلقائية</h3>
+                <p class="empty-hint" style="margin-top:0; text-align:right;">
+                    كل جدولة مرتبطة بجهاز واحد أو أكثر، ولكل جدولة أوقاتها الخاصة بها.
+                </p>
+                <div id="schedules-list"></div>
+                <button class="btn outline" onclick="openAddScheduleForm()">➕ إضافة جدولة جديدة</button>
+                <p class="empty-hint">لضمان تنفيذ الجدولة حتى لو كان التطبيق مغلقًا، فعّل "السماح بالعمل في الخلفية" من قسم الإعدادات.</p>
+            </div>
+        
             </div>
         </div>
     </div>
@@ -770,6 +740,11 @@ button.btn:disabled { opacity: .55; }
             <h2>الإعدادات</h2>
         </div>
         <div class="screen-body">
+            <div class="tabs">
+                <button data-tab="settings:general" class="active" onclick="switchTab('settings','general')">عام</button>
+                <button data-tab="settings:history" onclick="switchTab('settings','history')">سجل العمليات</button>
+            </div>
+            <div data-panel="settings:general">
             <div class="card">
                 <div class="switch-row">
                     <span style="display:flex; align-items:center; gap:8px;"><svg style="width:18px;height:18px;stroke:var(--text)"><use href="#i-moon"/></svg> الوضع الليلي</span>
@@ -813,6 +788,15 @@ button.btn:disabled { opacity: .55; }
                     </div>
                     <svg style="width:18px;height:18px;stroke:var(--primary);transform:rotate(180deg)"><use href="#i-back"/></svg>
                 </div>
+            </div>
+        
+            </div>
+            <div data-panel="settings:history" style="display:none">
+            <div class="card">
+                <button class="btn danger" onclick="clearHistory()">مسح كل السجل</button>
+                <div class="result-box" id="history-list" style="margin-top:12px;"></div>
+            </div>
+        
             </div>
         </div>
     </div>
@@ -908,32 +892,78 @@ function openScreen(name) {
 function closeScreen() {
     history.back();
 }
+// أسماء الشاشات القديمة تعمل كاختصارات إلى مكانها الجديد (شاشة، تبويب)
+const ROUTE_ALIASES = {
+    sync: ['devices', 'time'],
+    export: ['attendance', 'live'],
+    archive: ['attendance', 'archive'],
+    history: ['settings', 'history'],
+};
+
+function switchTab(screen, tab) {
+    const root = document.getElementById('screen-' + screen);
+    if (!root) return;
+    root.querySelectorAll(':scope > .screen-body > .tabs > button[data-tab]').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === screen + ':' + tab);
+    });
+    root.querySelectorAll(':scope > .screen-body > [data-panel]').forEach(p => {
+        p.style.display = p.dataset.panel === screen + ':' + tab ? 'block' : 'none';
+    });
+    onTabOpen(screen, tab);
+}
+
 function renderRoute() {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('open'));
-    const hash = location.hash.replace('#', '');
+    let hash = location.hash.replace('#', '');
+    let tab = null;
+    if (ROUTE_ALIASES[hash]) { [hash, tab] = ROUTE_ALIASES[hash]; }
     if (hash) {
         const el = document.getElementById('screen-' + hash);
         if (el) {
             el.classList.add('open');
             onScreenOpen(hash);
+            if (tab) switchTab(hash, tab);
         }
     }
 }
 window.addEventListener('hashchange', renderRoute);
 
+function onTabOpen(screen, tab) {
+    if (screen === 'settings' && tab === 'history') loadHistory();
+    if (screen === 'attendance' && tab === 'live') fillDeviceSelect('view-device');
+    if (screen === 'attendance' && tab === 'archive') loadArchiveSummary();
+    if (screen === 'backup' && tab === 'employees') {
+        ['emp-export-device', 'emp-import-device'].forEach(id => fillDeviceSelect(id));
+    }
+    if (screen === 'devices' && tab === 'time') {
+        fillDeviceSelect('custom-sync-device'); fillDeviceSelect('sync-single-device'); loadSchedules();
+    }
+}
+
 function onScreenOpen(name) {
-    if (name === 'sync') { fillDeviceSelect('custom-sync-device'); fillDeviceSelect('sync-single-device'); loadSchedules(); }
-    if (name === 'export') { fillDeviceSelect('view-device'); fillDeviceSelect('export-device'); }
-    if (name === 'archive') { loadArchiveSummary(); }
+    if (name === 'devices') {
+        renderDevicesList();
+        fillDeviceSelect('custom-sync-device'); fillDeviceSelect('sync-single-device'); loadSchedules();
+    }
+    if (name === 'attendance') { fillDeviceSelect('view-device'); loadArchiveSummary(); }
+    if (name === 'backup') {
+        ['emp-export-device', 'emp-import-device'].forEach(id => fillDeviceSelect(id));
+    }
     if (name === 'employees') {
-        ['emp-list-device', 'emp-add-device', 'emp-export-device', 'emp-import-device', 'emp-match-device', 'emp-delete-device'].forEach(id => fillDeviceSelect(id));
+        ['emp-list-device', 'emp-add-device', 'emp-match-device', 'emp-delete-device'].forEach(id => fillDeviceSelect(id));
         resetDeleteList();
         loadEmployees();
     }
-    if (name === 'devices') { renderDevicesList(); }
-    if (name === 'history') { loadHistory(); }
     if (name === 'notifications') { loadNotifications(); apiPost('/api/notifications/read'); }
-    if (name === 'settings') { loadSettings(); }
+    if (name === 'settings') { loadSettings(); loadHistory(); }
+}
+
+// من تبويب «من الجهاز مباشرة»: أرشفة الجهاز المختار وعرض تقدّمها في تبويب الأرشيف
+function archiveFromLive() {
+    const id = document.getElementById('view-device').value;
+    if (!id) { showToast('اختر الجهاز أولاً', 'error'); return; }
+    switchTab('attendance', 'archive');
+    startArchive(id);
 }
 
 // ==========================================================================
@@ -1498,72 +1528,6 @@ async function restoreArchive(input) {
     loadArchiveSummary();
 }
 
-let exportRetryTimer = null;
-let exportRetryCount = 0;
-const EXPORT_MAX_RETRIES = 30;      // حتى 5 دقائق تقريبًا (30 × 10 ثانية)
-const EXPORT_RETRY_DELAY_MS = 10000;
-
-async function exportFile(format) {
-    const deviceId = document.getElementById('export-device').value;
-    if (!deviceId) { showToast('اختر الجهاز أولاً', 'error'); return; }
-
-    cancelExportRetry(); // ألغِ أي محاولة سابقة معلّقة قبل بدء تصدير جديد
-
-    const start = document.getElementById('export-start').value;
-    const end = document.getElementById('export-end').value;
-    attemptExportPrepare({device_id: deviceId, start, end, format});
-}
-
-async function attemptExportPrepare(payload) {
-    hideExportRetryStatus();
-    const res = await apiPost('/api/attendance/export/prepare', payload);
-
-    if (res.success) {
-        exportRetryCount = 0;
-        // الملف جاهز فعليًا في الخادم - التنزيل الآن فوري بدون أي اتصال بالجهاز
-        const a = document.createElement('a');
-        a.href = '/api/attendance/export/download/' + encodeURIComponent(res.token) + '/' + encodeURIComponent(res.filename);
-        a.click();
-        showToast('بدأ تنزيل الملف', 'success');
-        if (res.note) showConfirm('تنبيه بخصوص السجلات', escapeHtml(res.note), {danger: false});
-        return;
-    }
-
-    if (res.offline && exportRetryCount < EXPORT_MAX_RETRIES) {
-        exportRetryCount++;
-        showExportRetryStatus(`⚠️ ${res.message} — إعادة المحاولة تلقائيًا (${exportRetryCount}/${EXPORT_MAX_RETRIES})`);
-        exportRetryTimer = setTimeout(() => attemptExportPrepare(payload), EXPORT_RETRY_DELAY_MS);
-    } else {
-        showToast(res.message || 'تعذّر التصدير', 'error');
-        hideExportRetryStatus();
-    }
-}
-
-function cancelExportRetry() {
-    if (exportRetryTimer) { clearTimeout(exportRetryTimer); exportRetryTimer = null; }
-    exportRetryCount = 0;
-    hideExportRetryStatus();
-}
-
-function showExportRetryStatus(message) {
-    let box = document.getElementById('export-retry-status');
-    if (!box) {
-        box = document.createElement('div');
-        box.id = 'export-retry-status';
-        box.className = 'card';
-        box.innerHTML = `<p style="margin:0; font-size:12.5px; color:var(--warning);" id="export-retry-text"></p>
-                          <button class="btn outline" style="margin-top:8px;" onclick="cancelExportRetry()">إلغاء إعادة المحاولة</button>`;
-        document.querySelector('#screen-export .screen-body').appendChild(box);
-    }
-    document.getElementById('export-retry-text').textContent = message;
-    box.style.display = 'block';
-}
-
-function hideExportRetryStatus() {
-    const box = document.getElementById('export-retry-status');
-    if (box) box.style.display = 'none';
-}
-
 // ==========================================================================
 // الموظفين
 // ==========================================================================
@@ -2117,7 +2081,6 @@ async function startEmployeesImport() {
 
     const start = await apiPost('/api/employees/import/start', {
         device_id: deviceId, employees, overwrite, skip_fingers: skipFingers,
-        restart_device: document.getElementById('emp-import-restart').checked,
     });
     if (!start.success) { showToast(start.message || 'تعذّر بدء الاستيراد', 'error'); return; }
 
@@ -2165,8 +2128,6 @@ async function pollEmployeesImport(jobId) {
             `${s.fingers} من ${s.fingers_sent}</b> على الجهاز.`;
     }
     if (s.protocol) html += `<br><span style="color:var(--text-dim)">الاتصال: ${escapeHtml(s.protocol)}</span>`;
-    if (s.restarted) html += '<br>أُعيد تشغيل الجهاز — انتظر دقيقة قبل تجربة البصم.';
-    else if (s.restart_error) html += `<br><span style="color:var(--danger)">تعذّرت إعادة التشغيل: ${escapeHtml(s.restart_error)}</span>`;
     if (s.finger_failed && s.finger_failed.length) {
         html += `<br><span style="color:var(--danger)">بصمات لم تُحفظ:</span><br>` +
             s.finger_failed.map(f => `رقم ${escapeHtml(f.user_id)}: ${escapeHtml(f.reason)}`).join('<br>');
