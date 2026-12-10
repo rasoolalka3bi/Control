@@ -880,12 +880,12 @@ function showConfirm(title, message, {danger=false} = {}) {
 }
 
 // نافذة معلومات فقط: زر «إغلاق» واحد (لا تأكيد ولا إلغاء لأنه لا يوجد إجراء)
-function showInfo(title, message) {
+function showInfo(title, message, {danger=false} = {}) {
     return new Promise(resolve => {
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay';
         overlay.innerHTML = `
-            <div class="modal-sheet">
+            <div class="modal-sheet ${danger ? 'warn' : ''}">
                 <h3>${title}</h3>
                 <p>${message}</p>
                 <button class="btn" id="info-close">إغلاق</button>
@@ -1547,7 +1547,7 @@ async function attemptExportPrepare(payload) {
         // الملف جاهز فعليًا في الخادم - التنزيل الآن فوري بدون أي اتصال بالجهاز
         startDownload(res.token, res.filename);
         showToast('بدأ تنزيل الملف', 'success');
-        if (res.note) showConfirm('تنبيه بخصوص السجلات', escapeHtml(res.note), {danger: false});
+        if (res.note) showInfo('تنبيه بخصوص السجلات', escapeHtml(res.note), {danger: false});
         return;
     }
 
@@ -1937,7 +1937,7 @@ async function startEmployeesDelete() {
         }
         setBtnBusy(btn, false);
         if (!backup.success) {
-            await showConfirm('لم يُحذف شيء',
+            await showInfo('لم يُحذف شيء',
                 'تعذّر حفظ النسخة الاحتياطية فأُلغي الحذف. ' + escapeHtml(backup.message || ''), {danger: true});
             return;
         }
@@ -1995,7 +1995,7 @@ async function pollEmployeesDelete(jobId) {
     document.getElementById('emp-delete-progress').style.display = 'none';
 
     if (s.status === 'error') {
-        await showConfirm('تعذّر الحذف', escapeHtml(s.message || 'حدث خطأ'), {danger: true});
+        await showInfo('تعذّر الحذف', escapeHtml(s.message || 'حدث خطأ'), {danger: true});
         return;
     }
 
@@ -2014,7 +2014,7 @@ async function pollEmployeesDelete(jobId) {
     if (s.failed.length) lines.push(`<br>فشل ${s.failed.length}:<br>${reasonList(s.failed)}`);
 
     const problem = !s.verified || s.skipped.length || s.failed.length || s.fingers_left;
-    await showConfirm(problem ? 'انتهى الحذف مع ملاحظات' : 'تم الحذف', lines.join('<br>'), {danger: !!problem});
+    await showInfo(problem ? 'انتهى الحذف مع ملاحظات' : 'تم الحذف', lines.join('<br>'), {danger: !!problem});
     loadDeleteList();    // تحديث القائمة من الجهاز
 }
 
@@ -2042,7 +2042,7 @@ async function exportEmployees() {
 
     if (!res.success) {
         if (res.missing && res.missing.length) {
-            await showConfirm('لم يُصدَّر شيء',
+            await showInfo('لم يُصدَّر شيء',
                 `لا يوجد أي من الأرقام التالية على الجهاز:${missingNumbersHtml(res.missing)}`);
         } else {
             showToast(res.message || 'تعذّر التصدير', 'error');
@@ -2103,7 +2103,7 @@ async function startEmployeesImport() {
             if (e) employees.push(e); else missing.push(n);
         });
         if (!employees.length) {
-            await showConfirm('لم يُستورد شيء',
+            await showInfo('لم يُستورد شيء',
                 `لا يوجد أي من الأرقام التالية داخل الملف:${missingNumbersHtml(missing)}`);
             return;
         }
@@ -2388,7 +2388,7 @@ async function showDeviceNetwork(deviceId) {
         await loadDevices();
         renderDevicesList();
         const title = res.success ? 'تم تعديل الشبكة' : (res.state === 'pending' ? 'قُبل التعديل ولم يُطبَّق بعد' : 'لم يكتمل التعديل');
-        await showConfirm(title, escapeHtml(res.message || 'حدث خطأ'), {danger: !res.success});
+        await showInfo(title, escapeHtml(res.message || 'حدث خطأ'), {danger: !res.success});
     };
 }
 
