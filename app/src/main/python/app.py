@@ -698,6 +698,8 @@ def api_device_hardware(device_id):
     except Exception as e:
         return jsonify({"success": False, "message": f"تعذّر الاتصال: {e}"}), 500
 
+    if info.get("serial"):
+        _remember_serial(device, info["serial"])
     info["success"] = True
     info["device_name_saved"] = device["name"]
     return jsonify(info)
@@ -2144,16 +2146,59 @@ def api_attendance_export():
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
         return Response(f"تعذّرت قراءة السجلات: {e}", status=500)
 
-    filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
+    serial = None
+    if fmt == 'dat':
+        serial = _read_device_serial(device) or _stored_serial(device["id"])
+        if not serial:
+            return Response(NO_SERIAL_MESSAGE, status=409)
+    filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt, serial=serial)
     log_action(device["name"], "تصدير حضور", f"✓ {fmt} — {len(attendance)} سجل"
                + (f" (تُخطّي {stats['skipped']} غير صالح)" if stats.get("skipped") else "")
                + f" — {_attendance_diag(stats)}")
     return Response(content, mimetype=mimetype, headers={"Content-Disposition": build_content_disposition(filename)})
 
 
-def _build_export_file(device, attendance, start_str, end_str, fmt, with_names=False):
+# ---------------------------------------------------------------------------
+# صيغة ملف السجلات المشفّر الذي يقرؤه إنغرس (نفس ما يكتبه الجهاز على الفلاشة)
+# ---------------------------------------------------------------------------
+# النص الأصلي: سطر أول = علامة جدولة + الرقم التسلسلي للجهاز، ثم سطر لكل بصمة:
+#   رقم الموظف (عرض 9 يمين) \t الوقت \t 1 \t نوع الحركة \t نوع التحقق \t 0
+# والأسطر تنتهي بـ CRLF. التشفير: كل بايت يصير بايتين (نصف البايت الأعلى + 0x78،
+# ونصف البايت الأدنى + 0x7A). فُكّ من ملفين حقيقيين من جهازين مختلفين،
+# وأُعيد بناؤهما حرفًا بحرف.
+INGRESS_HI_BASE = 0x78
+INGRESS_LO_BASE = 0x7A
+
+
+def ingress_encode(text):
+    out = bytearray()
+    for b in text.encode('ascii'):
+        out.append(INGRESS_HI_BASE + (b >> 4))
+        out.append(INGRESS_LO_BASE + (b & 0x0F))
+    return bytes(out)
+
+
+def clean_serial(value):
+    """الرقم التسلسلي كما يظهر في السطر الأول، أو None إن لم يكن صالحًا."""
+    v = str(value or "").strip()
+    return v if re.fullmatch(r"[0-9A-Za-z_\-]{1,32}", v) else None
+
+
+def build_ingress_dat(serial, attendance):
+    """attendance: سجلات فيها user_id و timestamp و status (نوع التحقق) و punch."""
+    rows = sorted(attendance, key=lambda a: a.timestamp)
+    lines = ["\t" + serial]
+    for a in rows:
+        lines.append("%9s\t%s\t1\t%d\t%d\t0" % (
+            str(a.user_id).strip(), a.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+            int(getattr(a, "punch", 0) or 0), int(a.status or 0)))
+    return ingress_encode("\r\n".join(lines) + "\r\n")
+
+
+def _build_export_file(device, attendance, start_str, end_str, fmt, with_names=False, serial=None):
     """يبني محتوى الملف (بدون أي اتصال بالجهاز - البيانات جاهزة بالفعل).
-    with_names: عمود اسم الموظف (للأرشيف) في ملفي الجدول؛ ملف dat يبقى كما هو."""
+    with_names: عمود اسم الموظف (للأرشيف) في ملفي الجدول.
+    serial: الرقم التسلسلي، لازم لصيغة dat (صيغة إنغرس المشفّرة)."""
     period_label = f"{start_str}_إلى_{end_str}" if start_str and end_str else "كل_السجلات"
     safe_device_name = device["name"].replace(" ", "_")
     base_filename = f"{safe_device_name}_{period_label}"
@@ -2187,10 +2232,33 @@ def _build_export_file(device, attendance, start_str, end_str, fmt, with_names=F
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 bio.getvalue())
 
-    else:  # dat
-        lines = ["\t".join(header)] + ["\t".join(str(c) for c in row) for row in rows]
-        content = "\n".join(lines).encode('utf-8')
-        return f"{base_filename}.dat", "application/octet-stream", content
+    else:  # dat بصيغة إنغرس المشفّرة
+        if not serial:
+            raise ValueError("الرقم التسلسلي للجهاز غير معروف")
+        return f"{serial}_attlog.dat", "application/octet-stream", build_ingress_dat(serial, attendance)
+
+
+def _read_device_serial(device):
+    """يقرأ الرقم التسلسلي من الجهاز (اتصال قصير). None عند الفشل."""
+    try:
+        with get_device_lock(device["ip"]):
+            conn, _proto = connect_reliable(device, timeout=ATTENDANCE_TIMEOUT)
+            try:
+                value = clean_serial(conn.get_serialnumber())
+            finally:
+                try:
+                    conn.disconnect()
+                except Exception:
+                    pass
+    except Exception:
+        return None
+    if value:
+        _remember_serial(device, value)
+    return value
+
+
+NO_SERIAL_MESSAGE = ("تعذّر معرفة الرقم التسلسلي للجهاز، وهو لازم لصيغة إنغرس. "
+                     "اتصل بالجهاز وأعد المحاولة (يُحفظ الرقم بعد أول قراءة ناجحة).")
 
 
 # تخزين مؤقت للملفات المُجهَّزة بانتظار التنزيل الفعلي (يفصل الاتصال البطيء
@@ -2209,17 +2277,25 @@ def api_attendance_export_prepare():
     start_str = data.get('start', '')
     end_str = data.get('end', '')
     fmt = data.get('format', 'xlsx')
+    query = data.get('q', '')
 
     device = get_device_by_id(device_id) if device_id else get_active_device()
     if not device:
         return jsonify({"success": False, "message": "لا يوجد جهاز محدد"}), 400
+    if fmt not in ('xlsx', 'csv', 'dat'):
+        return jsonify({"success": False, "message": "صيغة غير معروفة"}), 400
     if not check_connectivity(device["ip"]):
         return jsonify({"success": False, "message": f"الجهاز ({device['name']}) غير متصل حاليًا", "offline": True}), 400
 
     stats = {}
     try:
-        attendance = _fetch_attendance_filtered(device, start_str, end_str, "", stats)
-        filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt)
+        attendance = _fetch_attendance_filtered(device, start_str, end_str, query, stats)
+        serial = None
+        if fmt == 'dat':
+            serial = _read_device_serial(device) or _stored_serial(device["id"])
+            if not serial:
+                return jsonify({"success": False, "message": NO_SERIAL_MESSAGE}), 409
+        filename, mimetype, content = _build_export_file(device, attendance, start_str, end_str, fmt, serial=serial)
     except Exception as e:
         log_action(device["name"], "تصدير حضور", f"✕ فشل: {e}")
         return jsonify({"success": False, "message": f"تعذّرت قراءة السجلات: {e}"}), 500
@@ -2300,7 +2376,8 @@ CREATE TABLE IF NOT EXISTS employees (
     PRIMARY KEY (device_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS devices (
-    device_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT ''
+    device_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+    serial TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
@@ -2320,15 +2397,53 @@ def _archive_db(path=None):
     db = sqlite3.connect(path or _path(ARCHIVE_FILE), timeout=30)
     db.row_factory = sqlite3.Row
     db.executescript(_ARCHIVE_SCHEMA)
+    # أرشيف أُنشئ قبل إضافة الرقم التسلسلي: نضيف العمود دون مساس بالبيانات
+    if "serial" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
+        try:
+            db.execute("ALTER TABLE devices ADD COLUMN serial TEXT NOT NULL DEFAULT ''")
+            db.commit()
+        except sqlite3.OperationalError:
+            pass  # أضافه اتصال آخر في اللحظة نفسها
     db.execute(f"PRAGMA user_version = {ARCHIVE_SCHEMA_VERSION}")
     return db
+
+
+def _remember_serial(device, serial):
+    """يحفظ الرقم التسلسلي للجهاز في الأرشيف (أفضل جهد، لا يُفشل شيئًا)."""
+    serial = clean_serial(serial)
+    if not serial:
+        return
+    try:
+        with _archive_write_lock:
+            db = _archive_db()
+            try:
+                db.execute("INSERT OR IGNORE INTO devices (device_id,name,ip) VALUES (?,?,?)",
+                           (device["id"], device["name"], device["ip"]))
+                db.execute("UPDATE devices SET serial=? WHERE device_id=?", (serial, device["id"]))
+                db.commit()
+            finally:
+                db.close()
+    except Exception:
+        pass
+
+
+def _stored_serial(device_id):
+    try:
+        db = _archive_db()
+        try:
+            r = db.execute("SELECT serial FROM devices WHERE device_id=?", (device_id,)).fetchone()
+        finally:
+            db.close()
+        return clean_serial(r["serial"]) if r else None
+    except Exception:
+        return None
 
 
 def _now_str():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _archive_save(device, records, users, started, stats):
+def _archive_save(device, records, users, started, stats, serial=None):
     """يحفظ كل شيء في عملية واحدة. يرجع عدد السجلات الجديدة فعلًا."""
     did = device["id"]
     rows = []
@@ -2347,6 +2462,8 @@ def _archive_save(device, records, users, started, stats):
             added = count() - before
             db.execute("INSERT OR IGNORE INTO devices (device_id,name,ip) VALUES (?,?,?)", (did, device["name"], device["ip"]))
             db.execute("UPDATE devices SET name=?, ip=? WHERE device_id=?", (device["name"], device["ip"], did))
+            if clean_serial(serial):
+                db.execute("UPDATE devices SET serial=? WHERE device_id=?", (clean_serial(serial), did))
             now = _now_str()
             for u in users or []:
                 uid_u = getattr(u, "user_id", "")
@@ -2400,10 +2517,15 @@ def _archive_one_device(device):
         with get_device_lock(device["ip"]):
             records = _read_attendance_raw(device, stats)
             users = None
+            serial = None
             try:
                 conn, _proto = connect_reliable(device, timeout=ATTENDANCE_TIMEOUT)
                 try:
                     users, _declared, _complete = fetch_users_verified(conn)
+                    try:
+                        serial = conn.get_serialnumber()
+                    except Exception:
+                        serial = None       # الرقم التسلسلي إضافة؛ فشله لا يمنع شيئًا
                 finally:
                     try:
                         conn.disconnect()
@@ -2411,7 +2533,7 @@ def _archive_one_device(device):
                         pass
             except Exception:
                 users = None      # الأسماء إضافة؛ فشلها لا يمنع حفظ السجلات
-        added = _archive_save(device, records, users, started, stats)
+        added = _archive_save(device, records, users, started, stats, serial=serial)
     except Exception as e:
         res["message"] = f"تعذّرت الأرشفة: {e}"
         _archive_note_failure(device, started, res["message"])
@@ -2529,7 +2651,7 @@ def _archive_query(device_id, start_str, end_str, query, limit=None):
     db = _archive_db()
     try:
         total = db.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
-        sql = ("SELECT r.user_id, r.uid, r.ts, r.status, COALESCE(e.name,'') AS name " + base +
+        sql = ("SELECT r.user_id, r.uid, r.ts, r.status, r.punch, COALESCE(e.name,'') AS name " + base +
                " ORDER BY r.ts DESC, r.rowid DESC")
         if limit:
             sql += f" LIMIT {int(limit)}"
@@ -2584,12 +2706,23 @@ def api_archive_export_prepare():
         r = db.execute("SELECT name FROM devices WHERE device_id=?", (device_id,)).fetchone()
     finally:
         db.close()
-    dev_name = (next((d["name"] for d in load_devices() if d["id"] == device_id), None)
-                or (r["name"] if r else "") or device_id)
+    live_device = next((d for d in load_devices() if d["id"] == device_id), None)
+    dev_name = (live_device["name"] if live_device else None) or (r["name"] if r else "") or device_id
     attendance = [SimpleNamespace(user_id=x["user_id"], uid=x["uid"], name=x["name"], status=x["status"],
+                                  punch=x["punch"],
                                   timestamp=datetime.strptime(x["ts"], "%Y-%m-%d %H:%M:%S")) for x in rows]
-    filename, mimetype, content = _build_export_file({"name": dev_name}, attendance, start_str, end_str, fmt, with_names=True)
-    filename = "أرشيف_" + filename
+    serial = None
+    if fmt == 'dat':
+        # المحفوظ في الأرشيف أولًا (يعمل بلا اتصال)، ثم قراءة سريعة إن كان الجهاز متصلًا
+        serial = _stored_serial(device_id)
+        if not serial and live_device and check_connectivity(live_device["ip"]):
+            serial = _read_device_serial(live_device)
+        if not serial:
+            return jsonify({"success": False, "message": NO_SERIAL_MESSAGE}), 409
+    filename, mimetype, content = _build_export_file({"name": dev_name}, attendance, start_str, end_str, fmt,
+                                                     with_names=True, serial=serial)
+    if fmt != 'dat':
+        filename = "أرشيف_" + filename
     token = _cache_export(filename, mimetype, content)
     log_action(dev_name, "تصدير من الأرشيف", f"✓ {fmt} — {len(rows)} سجل")
     return jsonify({"success": True, "token": token, "filename": filename, "count": len(rows)})
@@ -2676,6 +2809,11 @@ def api_archive_restore():
                 db.execute("INSERT OR IGNORE INTO main.employees (device_id,user_id,uid,name,seen_at) "
                            "SELECT device_id,user_id,uid,name,seen_at FROM src.employees")
                 db.execute("INSERT OR IGNORE INTO main.devices (device_id,name,ip) SELECT device_id,name,ip FROM src.devices")
+                if "serial" in [r[1] for r in db.execute("PRAGMA src.table_info(devices)")]:
+                    db.execute("UPDATE main.devices SET serial = (SELECT s.serial FROM src.devices s "
+                               "WHERE s.device_id = main.devices.device_id) "
+                               "WHERE serial = '' AND EXISTS (SELECT 1 FROM src.devices s "
+                               "WHERE s.device_id = main.devices.device_id AND s.serial <> '')")
                 db.commit()
                 db.execute("DETACH DATABASE src")
             except Exception as e:
